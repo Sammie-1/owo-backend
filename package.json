@@ -13,6 +13,7 @@
     "start": "tsx --env-file=.env src/server.ts",
     "db:dev": "tsx scripts/dev-db.ts",
     "migrate": "tsx --env-file=.env src/migrate.ts",
+    "reconcile": "tsx --env-file=.env src/reconcile.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

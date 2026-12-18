@@ -8,6 +8,7 @@ import { createPool, type Db } from '../src/db.ts';
 import { minorToMajor } from '../src/money.ts';
 import { createFlutterwave } from '../src/providers/flutterwave.ts';
 import { createPaystack } from '../src/providers/paystack.ts';
+import type { Providers } from '../src/payments.ts';
 import type { FetchLike, ProviderName } from '../src/providers/types.ts';
 
 // Format-valid fakes. None of these is a real credential.
@@ -35,6 +36,7 @@ interface Charge {
  */
 export function createFakeGateway() {
   const charges = new Map<string, Charge>();
+  const forgotten = new Map<string, Charge>();
   const state = { down: false, initializeCalls: 0, verifyCalls: 0, nextId: 1000 };
 
   const json = (status: number, body: unknown) =>
@@ -128,6 +130,20 @@ export function createFakeGateway() {
       Object.assign(charge, change);
       return charge;
     },
+    /** Makes the provider deny all knowledge of a charge, as if nobody opened the checkout. */
+    forget(reference: string): void {
+      const charge = charges.get(reference);
+      if (!charge) throw new Error(`fake gateway has no charge ${reference}`);
+      forgotten.set(reference, charge);
+      charges.delete(reference);
+    },
+    /** The customer finally pays: the forgotten charge exists again. */
+    restore(reference: string, change: Partial<Omit<Charge, 'id' | 'reference'>>): void {
+      const charge = forgotten.get(reference);
+      if (!charge) throw new Error(`fake gateway never forgot ${reference}`);
+      forgotten.delete(reference);
+      charges.set(reference, Object.assign(charge, change));
+    },
     charge(reference: string): Charge {
       const charge = charges.get(reference);
       if (!charge) throw new Error(`fake gateway has no charge ${reference}`);
@@ -142,35 +158,34 @@ export interface Harness {
   app: FastifyInstance;
   db: Db;
   gateway: FakeGateway;
+  providers: Providers;
   close(): Promise<void>;
 }
 
 export async function createHarness(): Promise<Harness> {
   const db = createPool(inject('databaseUrl'));
   const gateway = createFakeGateway();
-  const app = buildApp({
-    db,
-    apiKey: API_KEY,
-    providers: {
-      paystack: createPaystack({
-        secretKey: PAYSTACK_KEY,
-        baseUrl: PAYSTACK_URL,
-        fetch: gateway.fetch,
-      }),
-      flutterwave: createFlutterwave({
-        secretKey: FLUTTERWAVE_KEY,
-        webhookHash: FLUTTERWAVE_HASH,
-        redirectUrl: 'https://merchant.test/return',
-        baseUrl: FLUTTERWAVE_URL,
-        fetch: gateway.fetch,
-      }),
-    },
-  });
+  const providers: Providers = {
+    paystack: createPaystack({
+      secretKey: PAYSTACK_KEY,
+      baseUrl: PAYSTACK_URL,
+      fetch: gateway.fetch,
+    }),
+    flutterwave: createFlutterwave({
+      secretKey: FLUTTERWAVE_KEY,
+      webhookHash: FLUTTERWAVE_HASH,
+      redirectUrl: 'https://merchant.test/return',
+      baseUrl: FLUTTERWAVE_URL,
+      fetch: gateway.fetch,
+    }),
+  };
+  const app = buildApp({ db, apiKey: API_KEY, providers });
   await app.ready();
   return {
     app,
     db,
     gateway,
+    providers,
     async close() {
       await app.close();
       await db.end();

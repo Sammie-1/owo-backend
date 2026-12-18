@@ -5,6 +5,7 @@ import {
   asRecord,
   callJson,
   header,
+  isNotFound,
   ProviderError,
   type FetchLike,
   type InitializeInput,
@@ -79,13 +80,20 @@ export function createFlutterwave(config: FlutterwaveConfig): PaymentProvider {
       };
     },
 
-    async verify(reference: string): Promise<VerifiedCharge> {
-      const body = await callJson(
-        'flutterwave',
-        fetchImpl,
-        `${baseUrl}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`,
-        { method: 'GET', headers },
-      );
+    async verify(reference: string): Promise<VerifiedCharge | null> {
+      // Flutterwave only has a transaction once the customer attempts to pay.
+      let body: Record<string, unknown>;
+      try {
+        body = await callJson(
+          'flutterwave',
+          fetchImpl,
+          `${baseUrl}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`,
+          { method: 'GET', headers },
+        );
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
       const data = asRecord(body.data);
       if (body.status !== 'success' || typeof data.status !== 'string') {
         throw new ProviderError('flutterwave', 'verify returned no transaction');

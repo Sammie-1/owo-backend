@@ -18,6 +18,8 @@ not yet been run against either provider's live test mode. See
 - **Handles webhooks defensively.** Signatures are checked on the raw bytes,
   the charge is fetched again from the provider before anything is believed,
   and duplicate or simultaneous deliveries settle a payment exactly once.
+- **Recovers from lost webhooks.** A reconciliation sweep asks the provider
+  about payments left pending and settles them through the same code path.
 - **Keeps a double-entry ledger.** Each settled payment posts one balanced
   transaction. Balances are derived from entries, never stored.
 
@@ -47,6 +49,13 @@ provider nobody here knows about.
 **No row lock is held across a network call.** The provider is queried first;
 the lock, the status change and the ledger post then happen in one short
 database transaction.
+
+**Reconciliation never guesses.** The sweep only closes a payment on the
+provider's word. A charge the provider still calls pending is left alone,
+however old. A payment the provider has no record of is marked
+`expired_unpaid` after 24 hours, and if the customer pays late through the old
+checkout link, that money is still recorded. One sweep runs at a time across
+all instances, using a PostgreSQL advisory lock.
 
 ## Ledger entries for a captured payment
 
@@ -104,6 +113,10 @@ npm run db:dev          # terminal 1: local PostgreSQL on port 5433
 npm start               # terminal 2: migrates, then listens on PORT
 ```
 
+The server sweeps for unsettled payments every `RECONCILE_INTERVAL_SECONDS`
+(default 60). Set it to `0` and run `npm run reconcile` from cron instead if
+you prefer one sweep per invocation.
+
 ## Tests
 
 The suite runs against a real PostgreSQL, because the guarantees under test
@@ -117,11 +130,13 @@ APIs. Among the cases covered:
 - a signed "success" for a charge the provider reports as failed does not settle
 - an underpaid or wrong-currency charge fails the payment
 - an unbalanced ledger write through raw SQL is rejected at commit
+- a paid payment whose webhook never arrived is settled by the sweep
+- a webhook and a sweep settling the same payment together post once
+- money arriving after a payment expired is still recorded
 
 ## What is not built yet
 
 - A run against Paystack's and Flutterwave's real test modes.
-- A reconciliation job that sweeps payments left `pending` when no webhook arrives.
 - Recovery for an idempotency key left `in_progress` by a crashed process.
 - Refunds and payouts to the merchant, with their ledger entries.
 - Settlement reconciliation against provider reports.
@@ -135,6 +150,7 @@ src/money.ts       minor-unit arithmetic and conversion
 src/ledger.ts      posting and balances
 src/idempotency.ts idempotency keys
 src/payments.ts    create payment, webhook handling, settlement
+src/reconcile.ts   sweep for payments whose webhook never arrived
 src/providers/     Paystack and Flutterwave adapters behind one interface
 src/app.ts         HTTP API
 test/              suite, fake provider gateway, PostgreSQL bootstrap

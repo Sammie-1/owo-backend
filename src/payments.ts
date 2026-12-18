@@ -190,9 +190,22 @@ async function applyCharge(
 
   // Outside any database transaction: never hold a row lock across a network call.
   const charge = await provider.verify(reference);
-  if (charge.status === 'pending') return 'still_pending';
+  if (!charge || charge.status === 'pending') return 'still_pending';
 
-  return withTransaction(deps.db, (tx) => settle(tx, paymentId, provider.name, charge));
+  return settleCharge(deps.db, paymentId, provider.name, charge);
+}
+
+/** Set by the reconciliation sweep on a payment nobody paid. See reconcile.ts. */
+export const EXPIRED_UNPAID = 'expired_unpaid';
+
+/** Applies a final answer from the provider to a payment, in one database transaction. */
+export function settleCharge(
+  db: Db,
+  paymentId: string,
+  providerName: ProviderName,
+  charge: VerifiedCharge,
+): Promise<WebhookOutcome> {
+  return withTransaction(db, (tx) => settle(tx, paymentId, providerName, charge));
 }
 
 async function settle(
@@ -206,7 +219,11 @@ async function settle(
   ]);
   const payment = locked.rows[0];
   if (!payment) return 'unknown_reference';
-  if (payment.status !== 'pending') return 'already_final';
+  // An expired payment can still be paid late through its old checkout link.
+  // The money is real, so it is recorded rather than ignored.
+  const expired = payment.status === 'failed' && payment.failure_reason === EXPIRED_UNPAID;
+  if (payment.status !== 'pending' && !expired) return 'already_final';
+  if (expired && charge.status !== 'succeeded') return 'already_final';
 
   const fail = async (reason: string): Promise<WebhookOutcome> => {
     await tx.query(
@@ -228,7 +245,9 @@ async function settle(
   }
 
   await tx.query(
-    `UPDATE payments SET status = 'succeeded', fee_minor = $2, updated_at = now() WHERE id = $1`,
+    `UPDATE payments
+     SET status = 'succeeded', fee_minor = $2, failure_reason = NULL, updated_at = now()
+     WHERE id = $1`,
     [paymentId, charge.feeMinor],
   );
 

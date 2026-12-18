@@ -5,6 +5,7 @@ import {
   asRecord,
   callJson,
   header,
+  isNotFound,
   ProviderError,
   type FetchLike,
   type InitializeInput,
@@ -74,13 +75,19 @@ export function createPaystack(config: PaystackConfig): PaymentProvider {
       };
     },
 
-    async verify(reference: string): Promise<VerifiedCharge> {
-      const body = await callJson(
-        'paystack',
-        fetchImpl,
-        `${baseUrl}/transaction/verify/${encodeURIComponent(reference)}`,
-        { method: 'GET', headers },
-      );
+    async verify(reference: string): Promise<VerifiedCharge | null> {
+      let body: Record<string, unknown>;
+      try {
+        body = await callJson(
+          'paystack',
+          fetchImpl,
+          `${baseUrl}/transaction/verify/${encodeURIComponent(reference)}`,
+          { method: 'GET', headers },
+        );
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
       const data = asRecord(body.data);
       if (body.status !== true || typeof data.status !== 'string') {
         throw new ProviderError('paystack', 'verify returned no transaction');

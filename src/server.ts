@@ -1,9 +1,8 @@
 import { buildApp } from './app.ts';
+import { providersFromEnv } from './config.ts';
 import { createPool } from './db.ts';
 import { migrate } from './migrate.ts';
-import type { Providers } from './payments.ts';
-import { createFlutterwave } from './providers/flutterwave.ts';
-import { createPaystack } from './providers/paystack.ts';
+import { startReconciler } from './reconcile.ts';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -17,21 +16,23 @@ function required(name: string): string {
 const port = Number(process.env.PORT ?? 3000);
 const db = createPool(required('DATABASE_URL'));
 const apiKey = required('API_KEY');
-
-// A provider is switched on by giving it keys. Requests for one that is off get a 502.
-const providers: Providers = {};
-if (process.env.PAYSTACK_SECRET_KEY) {
-  providers.paystack = createPaystack({ secretKey: process.env.PAYSTACK_SECRET_KEY });
-}
-if (process.env.FLUTTERWAVE_SECRET_KEY && process.env.FLUTTERWAVE_WEBHOOK_HASH) {
-  providers.flutterwave = createFlutterwave({
-    secretKey: process.env.FLUTTERWAVE_SECRET_KEY,
-    webhookHash: process.env.FLUTTERWAVE_WEBHOOK_HASH,
-    redirectUrl: process.env.CHECKOUT_REDIRECT_URL ?? `http://localhost:${port}/health`,
-  });
-}
+const providers = providersFromEnv();
 
 await migrate(db);
 const app = buildApp({ db, providers, apiKey, logger: true });
 await app.listen({ port, host: '0.0.0.0' });
 app.log.info({ providers: Object.keys(providers) }, 'owo is listening');
+
+// Sweep for payments whose webhook never arrived. 0 turns the timer off,
+// for deployments that run `npm run reconcile` from cron instead.
+const interval = Number(process.env.RECONCILE_INTERVAL_SECONDS ?? 60);
+if (interval > 0) {
+  startReconciler(
+    { db, providers },
+    interval,
+    (result) => {
+      if (result.checked > 0) app.log.info({ reconcile: result }, 'reconciliation sweep');
+    },
+    (error) => app.log.error({ err: error }, 'reconciliation sweep failed'),
+  );
+}

@@ -39,7 +39,8 @@ export interface PaymentProvider {
   /** Checks the webhook really came from the provider. Takes the raw bytes. */
   isAuthentic(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): boolean;
   parseWebhook(body: unknown): WebhookEvent;
-  verify(reference: string): Promise<VerifiedCharge>;
+  /** Null when the provider has no transaction for this reference (nobody tried to pay). */
+  verify(reference: string): Promise<VerifiedCharge | null>;
 }
 
 /** The provider was unreachable or answered with something we cannot use. */
@@ -49,6 +50,8 @@ export class ProviderError extends Error {
     readonly provider: ProviderName,
     message: string,
     readonly status?: number,
+    /** The provider's own error text, when it sent one. */
+    readonly providerMessage?: string,
   ) {
     super(`${provider}: ${message}`);
   }
@@ -83,9 +86,24 @@ export async function callJson(
     throw new ProviderError(provider, 'response was not JSON', response.status);
   }
   if (!response.ok || typeof body !== 'object' || body === null) {
-    throw new ProviderError(provider, `unexpected response (HTTP ${response.status})`, response.status);
+    const message = asRecord(body).message;
+    throw new ProviderError(
+      provider,
+      `unexpected response (HTTP ${response.status})`,
+      response.status,
+      typeof message === 'string' ? message : undefined,
+    );
   }
   return body as Record<string, unknown>;
+}
+
+/** True when a failed verify call means "no such transaction", not an outage. */
+export function isNotFound(error: unknown): boolean {
+  return (
+    error instanceof ProviderError &&
+    (error.status === 400 || error.status === 404) &&
+    /not found|no transaction/i.test(error.providerMessage ?? '')
+  );
 }
 
 export function asRecord(value: unknown): Record<string, unknown> {
