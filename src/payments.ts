@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 
 import { withTransaction, type Db, type Queryable, type Tx } from './db.ts';
 import { postTransaction } from './ledger.ts';
+import { refreshRefundsForEvent } from './refunds.ts';
 import { minorToJson } from './money.ts';
 import {
   ProviderError,
   type PaymentProvider,
   type ProviderName,
   type VerifiedCharge,
+  type WebhookEvent,
 } from './providers/types.ts';
 
 export interface PaymentRow {
@@ -19,6 +21,7 @@ export interface PaymentRow {
   customer_email: string;
   status: 'pending' | 'succeeded' | 'failed';
   checkout_url: string | null;
+  provider_transaction_id: string | null;
   fee_minor: bigint | null;
   failure_reason: string | null;
   created_at: Date;
@@ -115,10 +118,18 @@ export type WebhookOutcome =
   | 'duplicate'
   | 'ignored'
   | 'unknown_reference'
-  | 'still_pending';
+  | 'still_pending'
+  | 'refund_updated';
 
 /** Outcomes after which a redelivery of the same event has nothing left to do. */
-const FINAL_OUTCOMES = new Set<string>(['settled', 'failed', 'already_final', 'ignored', 'unknown_reference']);
+const FINAL_OUTCOMES = new Set<string>([
+  'settled',
+  'failed',
+  'already_final',
+  'ignored',
+  'unknown_reference',
+  'refund_updated',
+]);
 
 export class WebhookAuthError extends Error {
   override name = 'WebhookAuthError';
@@ -165,12 +176,26 @@ export async function handleWebhook(
   );
   if (FINAL_OUTCOMES.has(seen.rows[0]?.outcome ?? '')) return 'duplicate';
 
-  const outcome = await applyCharge(deps, provider, event.isCharge, event.reference);
+  const outcome =
+    event.kind === 'refund'
+      ? await applyRefundEvent(deps, providerName, event)
+      : await applyCharge(deps, provider, event.kind === 'charge', event.reference);
   await deps.db.query(
     'UPDATE webhook_events SET outcome = $3 WHERE provider = $1 AND event_id = $2',
     [providerName, event.eventId, outcome],
   );
   return outcome;
+}
+
+async function applyRefundEvent(
+  deps: Deps,
+  providerName: ProviderName,
+  event: WebhookEvent,
+): Promise<WebhookOutcome> {
+  const { matched, stillPending } = await refreshRefundsForEvent(deps, providerName, event);
+  if (matched === 0) return 'ignored';
+  // Not final yet: leave the event open so a redelivery is processed again.
+  return stillPending > 0 ? 'still_pending' : 'refund_updated';
 }
 
 async function applyCharge(
@@ -246,9 +271,10 @@ async function settle(
 
   await tx.query(
     `UPDATE payments
-     SET status = 'succeeded', fee_minor = $2, failure_reason = NULL, updated_at = now()
+     SET status = 'succeeded', fee_minor = $2, provider_transaction_id = $3,
+         failure_reason = NULL, updated_at = now()
      WHERE id = $1`,
-    [paymentId, charge.feeMinor],
+    [paymentId, charge.feeMinor, charge.providerTransactionId],
   );
 
   // The provider now holds the customer's money minus its fee; the full

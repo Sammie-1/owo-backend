@@ -5,12 +5,15 @@ import {
   asRecord,
   callJson,
   header,
+  idOf,
   isNotFound,
   ProviderError,
   type FetchLike,
   type InitializeInput,
   type InitializeResult,
   type PaymentProvider,
+  type ProviderRefund,
+  type RefundInput,
   type VerifiedCharge,
   type WebhookEvent,
 } from './types.ts';
@@ -72,10 +75,26 @@ export function createFlutterwave(config: FlutterwaveConfig): PaymentProvider {
       const event = asRecord(body);
       const data = asRecord(event.data);
       const type = typeof event.event === 'string' ? event.event : 'unknown';
+
+      // Refund notifications use their own field names (AmountRefunded,
+      // TransactionId) and may arrive bare or wrapped in `data`.
+      const refund = 'AmountRefunded' in event ? event : 'AmountRefunded' in data ? data : null;
+      if (refund || type.toLowerCase().includes('refund')) {
+        const source = refund ?? data;
+        return {
+          // The state is part of the id: "processing" then "completed" are two events.
+          eventId: `refund:${String(source.id ?? 'none')}:${String(source.status ?? 'none')}`,
+          kind: 'refund',
+          reference: typeof source.tx_ref === 'string' ? source.tx_ref : null,
+          providerRefundId: idOf(source.id),
+          providerTransactionId: idOf(source.TransactionId ?? source.tx_id),
+        };
+      }
+
       const reference = typeof data.tx_ref === 'string' ? data.tx_ref : null;
       return {
         eventId: `${type}:${String(data.id ?? reference ?? 'none')}`,
-        isCharge: type === 'charge.completed',
+        kind: type === 'charge.completed' ? 'charge' : 'other',
         reference,
       };
     },
@@ -104,9 +123,69 @@ export function createFlutterwave(config: FlutterwaveConfig): PaymentProvider {
         amountMinor: majorToMinor(data.amount as string | number),
         currency: String(data.currency ?? ''),
         feeMinor: data.app_fee == null ? 0n : majorToMinor(data.app_fee as string | number),
+        providerTransactionId: idOf(data.id),
       };
     },
+
+    async refund(input: RefundInput): Promise<ProviderRefund> {
+      if (!input.providerTransactionId) {
+        throw new ProviderError('flutterwave', 'payment has no Flutterwave transaction id');
+      }
+      // A full refund sends no amount. A partial one is sent in naira; the
+      // caller has already checked it is a whole number of naira.
+      const payload = input.full ? {} : { amount: Number(input.amountMinor / 100n) };
+      const body = await callJson(
+        'flutterwave',
+        fetchImpl,
+        `${baseUrl}/transactions/${encodeURIComponent(input.providerTransactionId)}/refund`,
+        { method: 'POST', headers, body: JSON.stringify(payload) },
+      );
+      return toRefund(body);
+    },
+
+    async getRefund(providerRefundId: string): Promise<ProviderRefund | null> {
+      let body: Record<string, unknown>;
+      try {
+        body = await callJson(
+          'flutterwave',
+          fetchImpl,
+          `${baseUrl}/refunds/${encodeURIComponent(providerRefundId)}`,
+          { method: 'GET', headers },
+        );
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
+      return toRefund(body);
+    },
   };
+}
+
+/** Flutterwave partial refunds are whole naira: its `amount` field is an integer. */
+export function flutterwaveCanRefund(amountMinor: bigint, full: boolean): boolean {
+  return full || amountMinor % 100n === 0n;
+}
+
+function toRefund(body: Record<string, unknown>): ProviderRefund {
+  const data = asRecord(body.data);
+  const id = idOf(data.id);
+  if (body.status !== 'success' || id === null || typeof data.status !== 'string') {
+    throw new ProviderError('flutterwave', 'refund response had no id or status');
+  }
+  return {
+    providerRefundId: id,
+    status: mapRefundStatus(data.status),
+    amountMinor:
+      data.amount_refunded == null ? null : majorToMinor(data.amount_refunded as string | number),
+  };
+}
+
+function mapRefundStatus(status: string): ProviderRefund['status'] {
+  // completed, completed-bank-transfer, completed-momo, ...
+  if (status === 'completed' || status.startsWith('completed-')) return 'succeeded';
+  if (status === 'failed') return 'failed';
+  // processing, pending-* and anything new: not finished yet.
+  return 'pending';
 }
 
 function mapStatus(status: string): VerifiedCharge['status'] {

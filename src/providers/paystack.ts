@@ -5,12 +5,15 @@ import {
   asRecord,
   callJson,
   header,
+  idOf,
   isNotFound,
   ProviderError,
   type FetchLike,
   type InitializeInput,
   type InitializeResult,
   type PaymentProvider,
+  type ProviderRefund,
+  type RefundInput,
   type VerifiedCharge,
   type WebhookEvent,
 } from './types.ts';
@@ -67,10 +70,22 @@ export function createPaystack(config: PaystackConfig): PaymentProvider {
       const event = asRecord(body);
       const data = asRecord(event.data);
       const type = typeof event.event === 'string' ? event.event : 'unknown';
+      if (type.startsWith('refund.')) {
+        // The event name carries the state (refund.pending, refund.processed, ...),
+        // so each stage is a distinct event for the same refund.
+        const reference =
+          typeof data.transaction_reference === 'string' ? data.transaction_reference : null;
+        return {
+          eventId: `${type}:${String(data.id ?? data.refund_reference ?? reference ?? 'none')}`,
+          kind: 'refund',
+          reference,
+          providerRefundId: idOf(data.id),
+        };
+      }
       const reference = typeof data.reference === 'string' ? data.reference : null;
       return {
         eventId: `${type}:${String(data.id ?? reference ?? 'none')}`,
-        isCharge: type === 'charge.success',
+        kind: type === 'charge.success' ? 'charge' : 'other',
         reference,
       };
     },
@@ -98,9 +113,58 @@ export function createPaystack(config: PaystackConfig): PaymentProvider {
         amountMinor: toMinor(data.amount),
         currency: String(data.currency ?? ''),
         feeMinor: data.fees == null ? 0n : toMinor(data.fees),
+        providerTransactionId: idOf(data.id),
       };
     },
+
+    async refund(input: RefundInput): Promise<ProviderRefund> {
+      const body = await callJson('paystack', fetchImpl, `${baseUrl}/refund`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          transaction: input.reference,
+          amount: minorToJson(input.amountMinor),
+        }),
+      });
+      return toRefund(body);
+    },
+
+    async getRefund(providerRefundId: string): Promise<ProviderRefund | null> {
+      let body: Record<string, unknown>;
+      try {
+        body = await callJson(
+          'paystack',
+          fetchImpl,
+          `${baseUrl}/refund/${encodeURIComponent(providerRefundId)}`,
+          { method: 'GET', headers },
+        );
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
+      return toRefund(body);
+    },
   };
+}
+
+function toRefund(body: Record<string, unknown>): ProviderRefund {
+  const data = asRecord(body.data);
+  const id = idOf(data.id);
+  if (body.status !== true || id === null || typeof data.status !== 'string') {
+    throw new ProviderError('paystack', 'refund response had no id or status');
+  }
+  return {
+    providerRefundId: id,
+    status: mapRefundStatus(data.status),
+    amountMinor: data.amount == null ? null : toMinor(data.amount),
+  };
+}
+
+function mapRefundStatus(status: string): ProviderRefund['status'] {
+  if (status === 'processed') return 'succeeded';
+  if (status === 'failed') return 'failed';
+  // pending, processing, needs-attention and anything new: not finished yet.
+  return 'pending';
 }
 
 function mapStatus(status: string): VerifiedCharge['status'] {

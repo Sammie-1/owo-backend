@@ -19,9 +19,13 @@ export interface InitializeResult {
 export interface WebhookEvent {
   /** Stable per event, so a redelivery is recognised. */
   eventId: string;
-  /** True when the event is about a charge reaching a final state. */
-  isCharge: boolean;
+  /** What the event is about. Anything else is acknowledged and ignored. */
+  kind: 'charge' | 'refund' | 'other';
+  /** Our payment reference, when the event carries it. */
   reference: string | null;
+  /** For refund events: the provider's ids, whichever it sent. */
+  providerRefundId?: string | null;
+  providerTransactionId?: string | null;
 }
 
 /** The provider's own answer, fetched from its API with our secret key. */
@@ -31,6 +35,23 @@ export interface VerifiedCharge {
   amountMinor: bigint;
   currency: string;
   feeMinor: bigint;
+  /** The provider's own id for the charge. */
+  providerTransactionId: string | null;
+}
+
+export interface RefundInput {
+  reference: string;
+  providerTransactionId: string | null;
+  amountMinor: bigint;
+  /** True when this refund returns the whole payment and nothing was refunded before. */
+  full: boolean;
+}
+
+export interface ProviderRefund {
+  providerRefundId: string;
+  status: 'succeeded' | 'failed' | 'pending';
+  /** What the provider says it is refunding, when it says. */
+  amountMinor: bigint | null;
 }
 
 export interface PaymentProvider {
@@ -41,6 +62,10 @@ export interface PaymentProvider {
   parseWebhook(body: unknown): WebhookEvent;
   /** Null when the provider has no transaction for this reference (nobody tried to pay). */
   verify(reference: string): Promise<VerifiedCharge | null>;
+  /** Asks the provider to send money back. May be accepted but not yet finished. */
+  refund(input: RefundInput): Promise<ProviderRefund>;
+  /** The current state of a refund. Null when the provider has no such refund. */
+  getRefund(providerRefundId: string): Promise<ProviderRefund | null>;
 }
 
 /** The provider was unreachable or answered with something we cannot use. */
@@ -95,6 +120,20 @@ export async function callJson(
     );
   }
   return body as Record<string, unknown>;
+}
+
+/**
+ * True when the provider understood the request and said no. Anything else
+ * (no response, a timeout, a 5xx) leaves the outcome unknown: the request may
+ * have been carried out.
+ */
+export function isDefiniteRejection(error: unknown): boolean {
+  if (!(error instanceof ProviderError) || error.status === undefined) return false;
+  return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
+
+export function idOf(value: unknown): string | null {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : null;
 }
 
 /** True when a failed verify call means "no such transaction", not an outage. */

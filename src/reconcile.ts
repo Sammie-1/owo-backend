@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 
 import { createPool, type Db } from './db.ts';
 import { EXPIRED_UNPAID, settleCharge, type Deps, type PaymentRow } from './payments.ts';
+import { findOpenRefunds, refreshRefund } from './refunds.ts';
 
 /**
  * Reconciliation: the answer to "what if the webhook never arrives?"
@@ -29,7 +30,10 @@ export interface ReconcileResult {
   failed: number;
   expired: number;
   stillPending: number;
-  /** Payments whose provider could not be asked. They are retried next sweep. */
+  /** Open refunds the provider was asked about, and how many it has now finished. */
+  refundsChecked: number;
+  refundsClosed: number;
+  /** Payments or refunds whose provider could not be asked. They are retried next sweep. */
   errors: number;
 }
 
@@ -50,6 +54,8 @@ export async function reconcilePending(
     failed: 0,
     expired: 0,
     stillPending: 0,
+    refundsChecked: 0,
+    refundsClosed: 0,
     errors: 0,
   };
 
@@ -79,6 +85,17 @@ export async function reconcilePending(
         result[outcome] += 1;
       } catch {
         // One unreachable provider must not stop the rest of the sweep.
+        result.errors += 1;
+      }
+    }
+
+    // Refunds the provider accepted but had not finished when last asked.
+    for (const refund of await findOpenRefunds(deps.db, minAge, limit)) {
+      result.refundsChecked += 1;
+      try {
+        const outcome = await refreshRefund(deps, refund);
+        if (outcome !== 'pending') result.refundsClosed += 1;
+      } catch {
         result.errors += 1;
       }
     }

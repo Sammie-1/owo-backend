@@ -16,6 +16,7 @@ import {
   type Providers,
 } from './payments.ts';
 import { ProviderError } from './providers/types.ts';
+import { createRefund, findRefund, RefundError, refundToJson } from './refunds.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -41,6 +42,21 @@ const CreatePayment = z
     customerEmail: z.email().max(254),
   })
   .strict();
+
+const CreateRefund = z
+  .object({
+    /** Minor units (kobo). Leave out to refund everything still refundable. */
+    amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict();
+
+const REFUND_ERROR_STATUS: Record<RefundError['code'], number> = {
+  payment_not_found: 404,
+  payment_not_refundable: 409,
+  amount_exceeds_refundable: 422,
+  amount_not_supported_by_provider: 422,
+  provider_not_configured: 502,
+};
 
 const Uuid = z.uuid();
 const ProviderParam = z.enum(['paystack', 'flutterwave']);
@@ -126,6 +142,57 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const payment = await findPayment(db, id.data);
     if (!payment) return reply.code(404).send({ error: 'not_found' });
     return toJson(payment);
+  });
+
+  app.post('/payments/:id/refunds', async (request, reply) => {
+    const id = Uuid.safeParse((request.params as { id?: unknown }).id);
+    if (!id.success) return reply.code(404).send({ error: 'payment_not_found' });
+    const key = request.headers['idempotency-key'];
+    if (typeof key !== 'string' || key.length < 1 || key.length > 255) {
+      return reply.code(400).send({ error: 'idempotency_key_required' });
+    }
+    const parsed = CreateRefund.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'invalid_request', issues: z.treeifyError(parsed.error) });
+    }
+
+    const hash = idempotency.hashRequest({ refund: id.data, amount: parsed.data.amount ?? null });
+    const started = await idempotency.begin(db, key, hash);
+    if (started.kind === 'replay') {
+      return reply.code(started.code).header('idempotent-replay', 'true').send(started.body);
+    }
+    if (started.kind === 'in_progress') {
+      return reply.code(409).send({ error: 'request_in_progress' });
+    }
+    if (started.kind === 'mismatch') {
+      return reply.code(422).send({ error: 'idempotency_key_reused_with_different_request' });
+    }
+
+    try {
+      const amount = parsed.data.amount === undefined ? null : BigInt(parsed.data.amount);
+      const refund = await createRefund(deps, id.data, amount);
+      const body = refundToJson(refund);
+      // 201: done or accepted. 422: the provider said no. 202: outcome unknown,
+      // amount held; the key keeps answering this so a retry cannot refund twice.
+      const code = refund.status === 'failed' ? 422 : refund.status === 'unknown' ? 202 : 201;
+      await idempotency.finish(db, key, code, body);
+      return reply.code(code).send(body);
+    } catch (error) {
+      // Thrown before any provider call: nothing was reserved, so a retry is safe.
+      await idempotency.release(db, key);
+      if (error instanceof RefundError) {
+        return reply.code(REFUND_ERROR_STATUS[error.code]).send({ error: error.code });
+      }
+      throw error;
+    }
+  });
+
+  app.get('/refunds/:id', async (request, reply) => {
+    const id = Uuid.safeParse((request.params as { id?: unknown }).id);
+    if (!id.success) return reply.code(404).send({ error: 'not_found' });
+    const refund = await findRefund(db, id.data);
+    if (!refund) return reply.code(404).send({ error: 'not_found' });
+    return refundToJson(refund);
   });
 
   app.post('/webhooks/:provider', async (request, reply) => {

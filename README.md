@@ -20,6 +20,8 @@ not yet been run against either provider's live test mode. See
   and duplicate or simultaneous deliveries settle a payment exactly once.
 - **Recovers from lost webhooks.** A reconciliation sweep asks the provider
   about payments left pending and settles them through the same code path.
+- **Refunds, in full or in part.** Never more than was paid, even when
+  requests race, and never twice when the provider's answer is lost.
 - **Keeps a double-entry ledger.** Each settled payment posts one balanced
   transaction. Balances are derived from entries, never stored.
 
@@ -57,6 +59,18 @@ however old. A payment the provider has no record of is marked
 checkout link, that money is still recorded. One sweep runs at a time across
 all instances, using a PostgreSQL advisory lock.
 
+**A refund is only "failed" when the provider said no.** Refunds send money
+out, so an unclear answer is treated differently from a refusal. If the call
+times out or the connection drops, the provider may already have acted. The
+refund becomes `unknown`, its amount stays reserved against the payment, and
+the idempotency key keeps returning that answer. Retrying blind is how a
+customer gets refunded twice. An `unknown` refund needs a person to resolve it.
+
+**Refund amounts are reserved under a lock.** The payment row is locked while
+the refundable balance is checked and the refund is inserted, so five refunds
+racing for the last naira cannot all get it. The ledger is posted when the
+provider reports the refund processed, not when it is requested.
+
 ## Ledger entries for a captured payment
 
 A customer pays NGN 1,500.00 and the provider keeps NGN 22.50:
@@ -67,6 +81,15 @@ A customer pays NGN 1,500.00 and the provider keeps NGN 22.50:
 | `fees:provider`     | expense   |    22.50  |           |
 | `merchant:payable`  | liability |           | 1,500.00  |
 
+Refunding that payment in full later posts:
+
+| Account             | Type      |     Debit |    Credit |
+| ------------------- | --------- | --------: | --------: |
+| `merchant:payable`  | liability | 1,500.00  |           |
+| `clearing:paystack` | asset     |           | 1,500.00  |
+
+The provider keeps its fee, so the NGN 22.50 stays in `fees:provider` as a cost.
+
 ## API
 
 All amounts are integers in kobo. Every route except `/health` and
@@ -76,6 +99,8 @@ All amounts are integers in kobo. Every route except `/health` and
 | ------ | -------------------------- | ----------------------------------------------- |
 | POST   | `/payments`                | Create a payment. Requires `Idempotency-Key`.   |
 | GET    | `/payments/:id`            | Read a payment and its status.                  |
+| POST   | `/payments/:id/refunds`    | Refund a payment. Requires `Idempotency-Key`.   |
+| GET    | `/refunds/:id`             | Read a refund and its status.                   |
 | POST   | `/webhooks/:provider`      | Provider callbacks (`paystack`, `flutterwave`). |
 | GET    | `/accounts/:code/balance`  | Balance of one ledger account.                  |
 | GET    | `/ledger/trial-balance`    | Total debits and credits. They must match.      |
@@ -89,6 +114,12 @@ Content-Type: application/json
 
 { "provider": "paystack", "amount": 150000, "currency": "NGN", "customerEmail": "ada@example.com" }
 ```
+
+A refund body is `{ "amount": 50000 }` for a partial refund, or `{}` to refund
+everything still refundable. Responses: `201` processed or accepted, `422` the
+provider refused, `202` outcome unknown and amount held. Flutterwave takes
+partial refunds in whole naira only, so a partial amount with kobo is refused
+for payments made through it; a full refund works for any amount.
 
 Idempotency responses: a repeat of a finished request returns the stored
 response with `Idempotent-Replay: true`; a repeat while the first is still
@@ -133,12 +164,20 @@ APIs. Among the cases covered:
 - a paid payment whose webhook never arrived is settled by the sweep
 - a webhook and a sweep settling the same payment together post once
 - money arriving after a payment expired is still recorded
+- ten simultaneous full refunds of one payment refund it once
+- racing partial refunds never exceed what was paid
+- a refund whose response was lost is not sent to the provider again
+- a signed refund webhook claiming "processed" is checked with the provider first
 
 ## What is not built yet
 
-- A run against Paystack's and Flutterwave's real test modes.
+- A run against Paystack's and Flutterwave's real test modes. The Flutterwave
+  refund calls follow its published reference; the Paystack refund calls and
+  both providers' refund webhook payloads have not been checked against live
+  responses.
+- A way to resolve an `unknown` refund by looking it up at the provider.
 - Recovery for an idempotency key left `in_progress` by a crashed process.
-- Refunds and payouts to the merchant, with their ledger entries.
+- Payouts to the merchant, with their ledger entries.
 - Settlement reconciliation against provider reports.
 - Rate limiting, structured audit logs, and deployment.
 
@@ -150,7 +189,8 @@ src/money.ts       minor-unit arithmetic and conversion
 src/ledger.ts      posting and balances
 src/idempotency.ts idempotency keys
 src/payments.ts    create payment, webhook handling, settlement
-src/reconcile.ts   sweep for payments whose webhook never arrived
+src/refunds.ts     refund reservation, provider call, ledger reversal
+src/reconcile.ts   sweep for payments and refunds left open
 src/providers/     Paystack and Flutterwave adapters behind one interface
 src/app.ts         HTTP API
 test/              suite, fake provider gateway, PostgreSQL bootstrap

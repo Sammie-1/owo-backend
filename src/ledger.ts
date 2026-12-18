@@ -14,6 +14,7 @@ export interface PostInput {
   /** Identifies the business event. Posting the same key twice is a no-op. */
   dedupeKey: string;
   paymentId?: string;
+  refundId?: string;
   entries: EntryInput[];
 }
 
@@ -37,11 +38,11 @@ export async function postTransaction(
   assertBalanced(input.entries);
 
   const inserted = await tx.query<{ id: string }>(
-    `INSERT INTO ledger_transactions (kind, dedupe_key, payment_id)
-     VALUES ($1, $2, $3)
+    `INSERT INTO ledger_transactions (kind, dedupe_key, payment_id, refund_id)
+     VALUES ($1, $2, $3, $4)
      ON CONFLICT (dedupe_key) DO NOTHING
      RETURNING id`,
-    [input.kind, input.dedupeKey, input.paymentId ?? null],
+    [input.kind, input.dedupeKey, input.paymentId ?? null, input.refundId ?? null],
   );
   const row = inserted.rows[0];
   if (!row) return { id: null, created: false };
