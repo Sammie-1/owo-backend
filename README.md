@@ -1,0 +1,141 @@
+# Owo
+
+A payments backend for Nigerian rails. It takes payments through Paystack and
+Flutterwave behind one API and records every kobo in a double-entry ledger.
+
+*Owó* is Yoruba for money.
+
+**Status: early.** The payment flow, webhooks and ledger work and are tested
+against a real PostgreSQL and an in-memory stand-in for both providers. It has
+not yet been run against either provider's live test mode. See
+[What is not built yet](#what-is-not-built-yet).
+
+## What it does
+
+- **Creates a payment** and returns the provider's checkout link.
+- **Makes retries safe.** Every create call carries an `Idempotency-Key`. A
+  retry gets the first response back instead of a second charge.
+- **Handles webhooks defensively.** Signatures are checked on the raw bytes,
+  the charge is fetched again from the provider before anything is believed,
+  and duplicate or simultaneous deliveries settle a payment exactly once.
+- **Keeps a double-entry ledger.** Each settled payment posts one balanced
+  transaction. Balances are derived from entries, never stored.
+
+## The decisions that matter
+
+**Money is integer minor units, held as `bigint`.** No floats anywhere.
+Paystack speaks kobo; Flutterwave speaks naira with decimals, so its adapter
+converts at the boundary and refuses any amount it cannot represent exactly.
+
+**The database enforces the ledger, not the application.**
+- A deferred constraint trigger rejects any transaction whose debits and
+  credits differ when it commits.
+- Triggers reject every `UPDATE` and `DELETE` on ledger rows. Corrections are
+  new, reversing transactions.
+- A unique dedupe key per business event means the same payment cannot be
+  posted twice, whatever the application believes.
+
+**A webhook is a hint, not proof.** A valid signature only shows the provider
+sent it. The handler then asks the provider for the charge and compares the
+amount and currency with what was requested. A charge for the wrong amount
+fails the payment; it does not settle it.
+
+**The payment row is written before the provider is called.** If that call
+fails or the process dies, there is a record to reconcile, not a charge at the
+provider nobody here knows about.
+
+**No row lock is held across a network call.** The provider is queried first;
+the lock, the status change and the ledger post then happen in one short
+database transaction.
+
+## Ledger entries for a captured payment
+
+A customer pays NGN 1,500.00 and the provider keeps NGN 22.50:
+
+| Account             | Type      |     Debit |    Credit |
+| ------------------- | --------- | --------: | --------: |
+| `clearing:paystack` | asset     | 1,477.50  |           |
+| `fees:provider`     | expense   |    22.50  |           |
+| `merchant:payable`  | liability |           | 1,500.00  |
+
+## API
+
+All amounts are integers in kobo. Every route except `/health` and
+`/webhooks/*` needs `Authorization: Bearer <API_KEY>`.
+
+| Method | Path                       | Purpose                                         |
+| ------ | -------------------------- | ----------------------------------------------- |
+| POST   | `/payments`                | Create a payment. Requires `Idempotency-Key`.   |
+| GET    | `/payments/:id`            | Read a payment and its status.                  |
+| POST   | `/webhooks/:provider`      | Provider callbacks (`paystack`, `flutterwave`). |
+| GET    | `/accounts/:code/balance`  | Balance of one ledger account.                  |
+| GET    | `/ledger/trial-balance`    | Total debits and credits. They must match.      |
+| GET    | `/health`                  | Liveness, including the database.               |
+
+```http
+POST /payments
+Authorization: Bearer <API_KEY>
+Idempotency-Key: order-8841
+Content-Type: application/json
+
+{ "provider": "paystack", "amount": 150000, "currency": "NGN", "customerEmail": "ada@example.com" }
+```
+
+Idempotency responses: a repeat of a finished request returns the stored
+response with `Idempotent-Replay: true`; a repeat while the first is still
+running returns `409`; the same key with a different body returns `422`.
+
+## Run it
+
+Needs Node 22 or newer. No Docker and no PostgreSQL install: a real PostgreSQL
+binary is downloaded as a dev dependency.
+
+```bash
+npm install
+npm test          # starts a throwaway PostgreSQL and runs the suite
+npm run typecheck
+```
+
+To run the server:
+
+```bash
+cp .env.example .env    # then fill in API_KEY and your provider test keys
+npm run db:dev          # terminal 1: local PostgreSQL on port 5433
+npm start               # terminal 2: migrates, then listens on PORT
+```
+
+## Tests
+
+The suite runs against a real PostgreSQL, because the guarantees under test
+(unique keys, row locks, the balance trigger) live in the database. The
+provider adapters run unchanged against an in-memory stand-in for both HTTP
+APIs. Among the cases covered:
+
+- twenty identical create requests at once produce one payment
+- ten copies of one webhook at the same moment post to the ledger once
+- a forged signature, and a body altered after signing, are rejected
+- a signed "success" for a charge the provider reports as failed does not settle
+- an underpaid or wrong-currency charge fails the payment
+- an unbalanced ledger write through raw SQL is rejected at commit
+
+## What is not built yet
+
+- A run against Paystack's and Flutterwave's real test modes.
+- A reconciliation job that sweeps payments left `pending` when no webhook arrives.
+- Recovery for an idempotency key left `in_progress` by a crashed process.
+- Refunds and payouts to the merchant, with their ledger entries.
+- Settlement reconciliation against provider reports.
+- Rate limiting, structured audit logs, and deployment.
+
+## Layout
+
+```text
+migrations/        schema, ledger triggers, chart of accounts
+src/money.ts       minor-unit arithmetic and conversion
+src/ledger.ts      posting and balances
+src/idempotency.ts idempotency keys
+src/payments.ts    create payment, webhook handling, settlement
+src/providers/     Paystack and Flutterwave adapters behind one interface
+src/app.ts         HTTP API
+test/              suite, fake provider gateway, PostgreSQL bootstrap
+```
