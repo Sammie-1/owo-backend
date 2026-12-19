@@ -144,6 +144,10 @@ npm run db:dev          # terminal 1: local PostgreSQL on port 5433
 npm start               # terminal 2: migrates, then listens on PORT
 ```
 
+To check the adapters against the providers' real test modes (test keys only;
+it refuses a live key), run `npm run live-check`. It opens a checkout, then
+probes the lookups the test suite can only assume.
+
 The server sweeps for unsettled payments every `RECONCILE_INTERVAL_SECONDS`
 (default 60). Set it to `0` and run `npm run reconcile` from cron instead if
 you prefer one sweep per invocation.
