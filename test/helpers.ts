@@ -102,7 +102,8 @@ export function createFakeGateway() {
         charges.set(reference, {
           id: state.nextId++,
           reference,
-          status: 'ongoing',
+          // What Paystack reports for a checkout nobody has paid yet.
+          status: 'abandoned',
           amountMinor: BigInt(body.amount as number),
           currency: String(body.currency),
           feeMinor: 0n,

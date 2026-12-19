@@ -16,7 +16,7 @@ import { findOpenRefunds, refreshRefund } from './refunds.ts';
 export interface ReconcileOptions {
   /** Leave payments younger than this alone; the webhook is probably on its way. */
   minAgeSeconds?: number;
-  /** A payment the provider has no charge for is marked expired after this long. */
+  /** A payment still unpaid at the provider is marked expired after this long. */
   expireAfterSeconds?: number;
   /** Most payments to look at in one sweep. The oldest go first. */
   limit?: number;
@@ -122,9 +122,9 @@ async function reconcileOne(
     return outcome === 'failed' ? 'failed' : 'settled';
   }
 
-  // The provider knows of no charge, and the customer has had long enough.
-  // A charge the provider still calls pending is left alone, however old.
-  if (!charge && pastExpiry) {
+  // Still unpaid, and the customer has had long enough. Expiring is safe to
+  // undo: if the money does arrive later, settlement revives the payment.
+  if (pastExpiry) {
     const expired = await deps.db.query(
       `UPDATE payments SET status = 'failed', failure_reason = $2, updated_at = now()
        WHERE id = $1 AND status = 'pending'`,

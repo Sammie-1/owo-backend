@@ -169,6 +169,9 @@ function mapRefundStatus(status: string): ProviderRefund['status'] {
 
 function mapStatus(status: string): VerifiedCharge['status'] {
   if (status === 'success') return 'succeeded';
-  if (status === 'failed' || status === 'abandoned' || status === 'reversed') return 'failed';
+  if (status === 'failed' || status === 'reversed') return 'failed';
+  // `abandoned` is what Paystack calls every checkout that has not been paid
+  // yet, from the moment it is opened (confirmed against test mode). It is not
+  // final: the customer can still pay. So it is pending, like `ongoing`.
   return 'pending';
 }

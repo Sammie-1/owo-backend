@@ -20,7 +20,8 @@ const skipped: string[] = [];
 
 const paystackKey = process.env.PAYSTACK_SECRET_KEY ?? '';
 if (!paystackKey) skipped.push('paystack (PAYSTACK_SECRET_KEY is empty)');
-else if (!paystackKey.startsWith('sk_test_')) refuse('PAYSTACK_SECRET_KEY');
+// Paystack test keys: sk_test_ (secret) or rk_test_ (restricted).
+else if (!/^[sr]k_test_/.test(paystackKey)) refuse('PAYSTACK_SECRET_KEY');
 else providers.push(createPaystack({ secretKey: paystackKey }));
 
 const flutterwaveKey = process.env.FLUTTERWAVE_SECRET_KEY ?? '';

@@ -251,7 +251,7 @@
 
           <div class="evidence">
             <div class="evidence__lead" data-reveal>
-              <span class="figure">79</span>
+              <span class="figure">80</span>
               <p>
                 tests, all passing. Removing the signature check, a row lock or the amount check
                 makes them fail, which was checked on purpose.
@@ -371,7 +371,7 @@ Idempotency-Key: refund-8841-a
             <div>
               <h3>Not built yet</h3>
               <ul>
-                <li>A run against the providers’ live test modes; the suite uses a stand-in for their APIs</li>
+                <li>A full run against the providers’ test modes: Paystack checkout and lookups are confirmed, a paid charge, refunds and Flutterwave are not</li>
                 <li>Payouts to the merchant</li>
                 <li>Looking up a refund whose outcome is unknown</li>
                 <li>Recovery when a crash leaves a request half finished</li>

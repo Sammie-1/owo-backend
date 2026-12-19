@@ -52,11 +52,12 @@ provider nobody here knows about.
 the lock, the status change and the ledger post then happen in one short
 database transaction.
 
-**Reconciliation never guesses.** The sweep only closes a payment on the
-provider's word. A charge the provider still calls pending is left alone,
-however old. A payment the provider has no record of is marked
-`expired_unpaid` after 24 hours, and if the customer pays late through the old
-checkout link, that money is still recorded. One sweep runs at a time across
+**Reconciliation never guesses.** The sweep only settles or fails a payment on
+the provider's word. One still unpaid after 24 hours is marked
+`expired_unpaid`, and if the customer pays late through the old checkout link,
+that money is still recorded. Paystack reports every unpaid checkout as
+`abandoned` from the moment it opens, so that status is treated as open, not
+failed; running against test mode is what showed this. One sweep runs at a time across
 all instances, using a PostgreSQL advisory lock.
 
 **A refund is only "failed" when the provider said no.** Refunds send money
@@ -181,10 +182,10 @@ APIs. Among the cases covered:
 
 ## What is not built yet
 
-- A run against Paystack's and Flutterwave's real test modes. The Flutterwave
-  refund calls follow its published reference; the Paystack refund calls and
-  both providers' refund webhook payloads have not been checked against live
-  responses.
+- A full run against the providers' real test modes. Confirmed against
+  Paystack test mode so far: opening a checkout, verifying it, and the "not
+  found" answers for an unknown transaction and refund. Not yet confirmed: a
+  paid charge, a refund, any webhook, and anything on Flutterwave.
 - A way to resolve an `unknown` refund by looking it up at the provider.
 - Recovery for an idempotency key left `in_progress` by a crashed process.
 - Payouts to the merchant, with their ledger entries.

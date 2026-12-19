@@ -67,9 +67,9 @@ describe('reconciliation', () => {
     expect((await getPayment(payment.id)).status).toBe('pending');
   });
 
-  it('marks a declined or abandoned payment as failed', async () => {
-    const payment = await pay('abandoned');
-    h.gateway.resolve(payment.reference, { status: 'abandoned' });
+  it('marks a declined payment as failed', async () => {
+    const payment = await pay('declined');
+    h.gateway.resolve(payment.reference, { status: 'failed' });
     await age(payment.id, 600);
 
     expect(await sweep()).toMatchObject({ checked: 1, failed: 1 });
@@ -90,13 +90,36 @@ describe('reconciliation', () => {
     expect(await ledgerTransactions()).toBe(0);
   });
 
-  it('keeps waiting while the provider still reports the charge as pending', async () => {
-    const payment = await pay('in-flight');
-    await age(payment.id, 30 * 24 * 60 * 60);
+  it('does not fail an open checkout the customer has not paid yet', async () => {
+    // Paystack reports an unpaid checkout as "abandoned" from the moment it opens.
+    const payment = await pay('still-open');
+    expect(h.gateway.charge(payment.reference).status).toBe('abandoned');
+    await age(payment.id, 600);
 
-    // Even long past the expiry: the provider has a live charge, so it is not ours to close.
-    expect(await sweep()).toMatchObject({ checked: 1, stillPending: 1, expired: 0 });
+    expect(await sweep()).toMatchObject({ checked: 1, stillPending: 1, failed: 0, expired: 0 });
     expect((await getPayment(payment.id)).status).toBe('pending');
+
+    // The customer then pays, and the payment settles normally.
+    h.gateway.resolve(payment.reference, { status: 'success' });
+    expect((await h.app.inject(webhookFor('paystack', h.gateway, payment.reference))).json()).toEqual({
+      outcome: 'settled',
+    });
+  });
+
+  it('expires a checkout left unpaid for a day, and revives it if the money arrives', async () => {
+    const payment = await pay('left-open');
+    await age(payment.id, 25 * 60 * 60);
+
+    expect(await sweep()).toMatchObject({ checked: 1, expired: 1 });
+    expect(await getPayment(payment.id)).toMatchObject({
+      status: 'failed',
+      failureReason: 'expired_unpaid',
+    });
+
+    h.gateway.resolve(payment.reference, { status: 'success' });
+    await h.app.inject(webhookFor('paystack', h.gateway, payment.reference));
+    expect((await getPayment(payment.id)).status).toBe('succeeded');
+    expect(await balanceOf(h.app, 'merchant:payable')).toBe(150_000);
   });
 
   it('expires a payment the provider has never heard of, once it is old enough', async () => {
