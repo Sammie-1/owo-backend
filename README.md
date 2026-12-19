@@ -152,6 +152,12 @@ The server sweeps for unsettled payments every `RECONCILE_INTERVAL_SECONDS`
 (default 60). Set it to `0` and run `npm run reconcile` from cron instead if
 you prefer one sweep per invocation.
 
+## Landing page
+
+`site/` is a static page that explains Owo, with a ledger demo you can click
+through. It has no build step: `npm run site` serves it at
+http://localhost:3322, and any static host can deploy the folder as it is.
+
 ## Tests
 
 The suite runs against a real PostgreSQL, because the guarantees under test
@@ -198,4 +204,5 @@ src/reconcile.ts   sweep for payments and refunds left open
 src/providers/     Paystack and Flutterwave adapters behind one interface
 src/app.ts         HTTP API
 test/              suite, fake provider gateway, PostgreSQL bootstrap
+site/              static landing page with an interactive ledger demo
 ```

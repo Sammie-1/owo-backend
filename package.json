@@ -15,6 +15,7 @@
     "migrate": "tsx --env-file=.env src/migrate.ts",
     "reconcile": "tsx --env-file=.env src/reconcile.ts",
     "live-check": "tsx --env-file=.env scripts/live-check.ts",
+    "site": "python -m http.server 3322 --directory site",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Owo, a payments backend for Paystack and Flutterwave</title>
+    <meta
+      name="description"
+      content="Owo takes payments through Paystack and Flutterwave behind one API and records every kobo in a double-entry ledger. Retries, duplicate webhooks and lost responses cannot charge or refund twice."
+    />
+    <meta name="theme-color" content="#06110e" />
+    <meta property="og:title" content="Owo, a payments backend for Paystack and Flutterwave" />
+    <meta
+      property="og:description"
+      content="One API over two Nigerian payment providers, with a double-entry ledger the database enforces."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/red-hat-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <script>
+      document.documentElement.classList.add('js');
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap site-header__row">
+        <a class="wordmark" href="#top" aria-label="Owo, back to top">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <rect width="28" height="28" rx="7" fill="#2fd08f" />
+            <circle cx="14" cy="11" r="5" fill="none" stroke="#04130d" stroke-width="2.5" />
+            <path d="M7 20.5h14M7 24h14" stroke="#04130d" stroke-width="1.75" stroke-linecap="round" />
+          </svg>
+          Owo
+        </a>
+        <nav class="nav" aria-label="Sections">
+          <a href="#failures">What it defends against</a>
+          <a class="nav__extra" href="#evidence">Evidence</a>
+          <a class="nav__extra" href="#api">API</a>
+          <a class="nav__extra" href="#status">Status</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="wrap hero__grid">
+          <div class="hero__words">
+            <h1 class="display">
+              Take payments on Paystack and Flutterwave. Account for
+              <span class="total">every kobo.</span>
+            </h1>
+            <p class="lede">
+              Owo is a payments backend for Nigerian rails. One API sits in front of both
+              providers, and every naira that moves is written to a double-entry ledger that the
+              database itself keeps balanced.
+            </p>
+            <div class="hero__actions">
+              <a class="button" href="#failures">See what it defends against</a>
+              <a class="button button--quiet" href="#api">Read the API</a>
+            </div>
+            <p class="hero__note">
+              Owó is Yoruba for money. Built in TypeScript on PostgreSQL by Samuel Oyegbami.
+            </p>
+          </div>
+
+          <section class="demo" aria-labelledby="demo-title">
+            <h2 class="demo__title" id="demo-title">Try to break the books</h2>
+            <p class="demo__hint">
+              A payment of ₦1,500.00. Press the buttons in any order, as many times as you like.
+            </p>
+
+            <div class="demo__controls" role="group" aria-label="Things that can happen to a payment">
+              <button class="chip" type="button" data-do="create">Create payment</button>
+              <button class="chip" type="button" data-do="retry">Retry the request</button>
+              <button class="chip" type="button" data-do="pay">Customer pays</button>
+              <button class="chip" type="button" data-do="webhook">Deliver webhook</button>
+              <button class="chip" type="button" data-do="forge">Forge a webhook</button>
+              <button class="chip" type="button" data-do="sweep">Run reconciliation</button>
+              <button class="chip" type="button" data-do="refund">Refund ₦500</button>
+              <button class="chip chip--reset" type="button" data-do="reset">Start over</button>
+            </div>
+
+            <dl class="demo__status">
+              <div>
+                <dt>Payment</dt>
+                <dd id="s-payment">none yet</dd>
+              </div>
+              <div>
+                <dt>At the provider</dt>
+                <dd id="s-provider">nothing</dd>
+              </div>
+              <div>
+                <dt>Provider calls</dt>
+                <dd id="s-calls">0</dd>
+              </div>
+              <div>
+                <dt>Refunded</dt>
+                <dd id="s-refunded">₦0.00</dd>
+              </div>
+            </dl>
+
+            <div class="log" id="log" role="status" aria-live="polite">
+              <p class="log__what">Nothing has happened yet.</p>
+              <p class="log__answer">Start with “Create payment”.</p>
+            </div>
+
+            <div class="ledger">
+              <div class="ledger__scroll">
+                <table>
+                  <caption>
+                    Ledger
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Account</th>
+                      <th scope="col" class="amount">Debit</th>
+                      <th scope="col" class="amount">Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-rows">
+                    <tr class="empty">
+                      <td colspan="3">No entries. Money has to arrive before anything is posted.</td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">Trial balance</th>
+                      <td class="amount"><span class="total" id="t-debits">₦0.00</span></td>
+                      <td class="amount"><span class="total" id="t-credits">₦0.00</span></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            <dl class="balances">
+              <div>
+                <dt>Held at the provider</dt>
+                <dd id="b-clearing">₦0.00</dd>
+              </div>
+              <div>
+                <dt>Owed to the merchant</dt>
+                <dd id="b-payable">₦0.00</dd>
+              </div>
+              <div>
+                <dt>Provider fees paid</dt>
+                <dd id="b-fees">₦0.00</dd>
+              </div>
+            </dl>
+
+            <p class="demo__foot">
+              This runs in your browser and follows the same rules as the server. The real thing
+              enforces them in PostgreSQL.
+            </p>
+          </section>
+        </div>
+      </section>
+
+      <section class="section section--raised" id="failures">
+        <div class="wrap">
+          <h2 class="title" data-reveal>Payment code fails in the gaps between systems</h2>
+          <p class="section__intro" data-reveal>
+            Charging a card is the easy part. The bugs that cost money happen when a request is
+            retried, a message arrives twice, or an answer never arrives at all. Each row below is
+            one of those, and what Owo does about it.
+          </p>
+
+          <div class="failures" data-reveal>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">What goes wrong</th>
+                  <th scope="col">What Owo does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">A client times out and sends the same request again</th>
+                  <td>
+                    Every create call carries an <code>Idempotency-Key</code>. The retry gets the
+                    first response back. Twenty identical requests at once create one payment.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">The provider delivers one webhook several times</th>
+                  <td>
+                    The payment row is locked and leaves <code>pending</code> once. The ledger entry
+                    has a unique key, so ten copies at the same moment post one transaction.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Someone sends a fake “payment succeeded” webhook</th>
+                  <td>
+                    The signature is checked on the raw bytes. Even a correctly signed webhook is
+                    only a hint: the charge is fetched again from the provider before it is believed.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">The customer pays ₦1 for a ₦10,000 order</th>
+                  <td>
+                    The amount and currency the provider reports must equal what was asked for. A
+                    mismatch fails the payment and posts nothing.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">The webhook never arrives</th>
+                  <td>
+                    A reconciliation sweep asks the provider about every payment left pending and
+                    settles it through the same code the webhook uses.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">A refund is sent, and the response is lost</th>
+                  <td>
+                    The refund becomes <code>unknown</code> and its amount stays held. It is never
+                    retried blind, because the provider may already have paid the customer.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Two refunds race for the same money</th>
+                  <td>
+                    The refundable balance is checked and reserved under a row lock. Five refunds of
+                    ₦400 against ₦1,500 let exactly three through.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">A bug writes a one-sided ledger entry</th>
+                  <td>
+                    A database trigger rejects any transaction whose debits and credits differ when
+                    it commits. Another rejects every update or delete of a posted entry.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="evidence">
+        <div class="wrap">
+          <h2 class="title" data-reveal>Each of those rows is a test that runs</h2>
+          <p class="section__intro" data-reveal>
+            The suite runs against a real PostgreSQL, because the guarantees live in the database:
+            unique keys, row locks and the balance trigger. A mock would prove nothing.
+          </p>
+
+          <div class="evidence">
+            <div class="evidence__lead" data-reveal>
+              <span class="figure">79</span>
+              <p>
+                tests, all passing. Removing the signature check, a row lock or the amount check
+                makes them fail, which was checked on purpose.
+              </p>
+            </div>
+            <dl class="evidence__rest" data-reveal>
+              <div>
+                <dt>20 → 1</dt>
+                <dd>Twenty identical create requests at once produce one payment and one provider call.</dd>
+              </div>
+              <div>
+                <dt>10 → 1</dt>
+                <dd>Ten copies of one webhook arriving together post to the ledger once.</dd>
+              </div>
+              <div>
+                <dt>0 floats</dt>
+                <dd>Money is a whole number of kobo held as a bigint. Flutterwave’s decimal naira is converted at its adapter and nowhere else.</dd>
+              </div>
+              <div>
+                <dt>2 providers</dt>
+                <dd>Paystack and Flutterwave sit behind one interface, so the payment logic does not know which one it is talking to.</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--raised" id="api">
+        <div class="wrap">
+          <h2 class="title" data-reveal>One payment, from request to ledger</h2>
+
+          <div class="split">
+            <ol class="steps" data-reveal>
+              <li>
+                <div>
+                  <h3>Your backend asks for a payment</h3>
+                  <p>The row is saved as pending before the provider is called, so a crash cannot leave a charge nobody knows about.</p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>The customer pays on the provider’s page</h3>
+                  <p>Card details never touch Owo. It only holds a reference and an amount.</p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>The provider sends a webhook</h3>
+                  <p>Owo checks the signature, then asks the provider for the charge directly and compares the amount.</p>
+                </div>
+              </li>
+              <li class="steps__posted">
+                <div>
+                  <h3>The ledger is posted, once</h3>
+                  <p>Status change and ledger entries commit in one database transaction, or not at all.</p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>If no webhook comes, the sweep finds it</h3>
+                  <p>Every minute, pending payments are checked with the provider and settled the same way.</p>
+                </div>
+              </li>
+            </ol>
+
+            <div data-reveal>
+              <div class="code">
+                <p class="code__label">Create a payment. Amounts are whole kobo.</p>
+                <pre><code>POST /payments
+Authorization: Bearer &lt;API_KEY&gt;
+Idempotency-Key: order-8841
+
+{
+  "provider": "paystack",
+  "amount": 150000,
+  "currency": "NGN",
+  "customerEmail": "ada@example.com"
+}</code></pre>
+              </div>
+              <div class="code">
+                <p class="code__label">What the ledger holds after the customer pays</p>
+                <pre><code><span class="dim">account              debit        credit</span>
+clearing:paystack    1,477.50
+fees:provider           22.50
+merchant:payable                  1,500.00</code></pre>
+              </div>
+              <div class="code">
+                <p class="code__label">Refund part of it</p>
+                <pre><code>POST /payments/:id/refunds
+Idempotency-Key: refund-8841-a
+
+{ "amount": 50000 }</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="status">
+        <div class="wrap">
+          <h2 class="title" data-reveal>Where it stands today</h2>
+          <p class="section__intro" data-reveal>
+            Owo is a working backend, not a finished product. This is what is built and what is not.
+          </p>
+
+          <div class="status" data-reveal>
+            <div>
+              <h3>Built and tested</h3>
+              <ul>
+                <li>Idempotent payment creation on both providers</li>
+                <li>Webhook handling that re-verifies every charge</li>
+                <li>A double-entry ledger enforced by database triggers</li>
+                <li>Reconciliation for payments and refunds left open</li>
+                <li>Full and partial refunds with ledger reversal</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Not built yet</h3>
+              <ul>
+                <li>A run against the providers’ live test modes; the suite uses a stand-in for their APIs</li>
+                <li>Payouts to the merchant</li>
+                <li>Looking up a refund whose outcome is unknown</li>
+                <li>Recovery when a crash leaves a request half finished</li>
+                <li>A public deployment</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="closing section--raised">
+        <div class="wrap">
+          <h2 class="title" data-reveal>Built by one engineer, to be read</h2>
+          <p data-reveal>
+            The code is small on purpose: about 1,700 lines of TypeScript, with comments that
+            say why each rule exists. I’m Samuel Oyegbami, a software engineer in Lagos.
+          </p>
+          <div class="hero__actions" data-reveal>
+            <a class="button" href="https://samuel-oyegbami.vercel.app/">See my other work</a>
+            <a class="button button--quiet" href="https://github.com/Sammie-1">Find me on GitHub</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap site-footer__row">
+        <p>Owo, a payments backend for Nigerian rails. MIT licensed.</p>
+        <nav aria-label="Footer">
+          <a href="#top">Back to top</a>
+          <a href="https://samuel-oyegbami.vercel.app/">Samuel Oyegbami</a>
+          <a href="https://github.com/Sammie-1">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="demo.js" defer></script>
+  </body>
+</html>

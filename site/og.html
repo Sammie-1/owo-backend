@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Owo share image</title>
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      body { width: 1200px; height: 630px; overflow: hidden; }
+      .card { display: grid; grid-template-columns: 1fr 440px; gap: 64px; align-items: center; height: 630px; padding: 72px; }
+      .card h1 { font-size: 68px; line-height: 1.02; letter-spacing: -0.03em; font-weight: 600; }
+      .card p { margin-top: 28px; color: var(--text-muted); font-size: 26px; line-height: 1.35; }
+      .mark { display: flex; align-items: center; gap: 14px; margin-bottom: 40px; font-size: 30px; font-weight: 700; }
+      .mark svg { width: 44px; height: 44px; }
+      .book { padding: 32px; border-radius: 20px; background: var(--surface); font-size: 19px; }
+      .book table { font-size: 19px; }
+      .book th, .book td { padding: 12px 0; }
+      .book tbody tr { border-bottom: 1px solid var(--line); }
+      .book tfoot th, .book tfoot td { padding-top: 20px; font-weight: 600; color: var(--text); }
+      .book .total::before, .book .total::after { height: 2px; }
+      .book .total::before { bottom: -0.25em; }
+      .book .total::after { bottom: -0.5em; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div>
+        <div class="mark">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#2fd08f" /><circle cx="14" cy="11" r="5" fill="none" stroke="#04130d" stroke-width="2.5" /><path d="M7 20.5h14M7 24h14" stroke="#04130d" stroke-width="1.75" stroke-linecap="round" /></svg>
+          Owo
+        </div>
+        <h1>Take payments. Account for <span class="total">every kobo.</span></h1>
+        <p>A payments backend for Paystack and Flutterwave, with a double-entry ledger the database enforces.</p>
+      </div>
+      <div class="book">
+        <table>
+          <thead><tr><th>Account</th><th class="amount">Debit</th><th class="amount">Credit</th></tr></thead>
+          <tbody>
+            <tr><th><code>clearing</code></th><td class="amount">1,477.50</td><td></td></tr>
+            <tr><th><code>fees</code></th><td class="amount">22.50</td><td></td></tr>
+            <tr><th><code>payable</code></th><td></td><td class="amount">1,500.00</td></tr>
+          </tbody>
+          <tfoot><tr><th>Balance</th><td class="amount"><span class="total">1,500.00</span></td><td class="amount"><span class="total">1,500.00</span></td></tr></tfoot>
+        </table>
+      </div>
+    </div>
+  </body>
+</html>
