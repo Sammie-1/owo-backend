@@ -5,6 +5,9 @@ records every kobo in a double-entry ledger.
 
 *Owó* is Yoruba for money.
 
+Landing page with a ledger demo you can click through:
+https://owo-payments.vercel.app
+
 **Status: early.** The payment flow, webhooks and ledger work and are tested
 against a real PostgreSQL and an in-memory stand-in for Paystack. A payment
 and a refund have also been run against Paystack's real test mode; webhooks
