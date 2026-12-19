@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "A payments backend for Nigerian rails: idempotent payment creation, verified webhooks and a double-entry ledger over Paystack.",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
     "node": ">=22"
