@@ -35,7 +35,7 @@ export interface AppOptions {
 
 const CreatePayment = z
   .object({
-    provider: z.enum(['paystack', 'flutterwave']),
+    provider: z.enum(['paystack']),
     /** Minor units (kobo). 150000 is NGN 1,500.00. */
     amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     currency: z.literal('NGN'),
@@ -54,12 +54,11 @@ const REFUND_ERROR_STATUS: Record<RefundError['code'], number> = {
   payment_not_found: 404,
   payment_not_refundable: 409,
   amount_exceeds_refundable: 422,
-  amount_not_supported_by_provider: 422,
   provider_not_configured: 502,
 };
 
 const Uuid = z.uuid();
-const ProviderParam = z.enum(['paystack', 'flutterwave']);
+const ProviderParam = z.enum(['paystack']);
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const { db, providers } = options;

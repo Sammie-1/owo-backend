@@ -1,4 +1,8 @@
-export type ProviderName = 'paystack' | 'flutterwave';
+/**
+ * Providers Owo can talk to. Adding one means implementing PaymentProvider,
+ * adding its name here, a `clearing:<name>` ledger account, and its API enum.
+ */
+export type ProviderName = 'paystack';
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 

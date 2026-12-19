@@ -1,13 +1,14 @@
 # Owo
 
 A payments backend for Nigerian rails. It takes payments through Paystack and
-Flutterwave behind one API and records every kobo in a double-entry ledger.
+records every kobo in a double-entry ledger.
 
 *Owó* is Yoruba for money.
 
 **Status: early.** The payment flow, webhooks and ledger work and are tested
-against a real PostgreSQL and an in-memory stand-in for both providers. It has
-not yet been run against either provider's live test mode. See
+against a real PostgreSQL and an in-memory stand-in for Paystack. A payment
+and a refund have also been run against Paystack's real test mode; webhooks
+have not. See
 [What is not built yet](#what-is-not-built-yet).
 
 ## What it does
@@ -28,8 +29,8 @@ not yet been run against either provider's live test mode. See
 ## The decisions that matter
 
 **Money is integer minor units, held as `bigint`.** No floats anywhere.
-Paystack speaks kobo; Flutterwave speaks naira with decimals, so its adapter
-converts at the boundary and refuses any amount it cannot represent exactly.
+Paystack speaks kobo too, so amounts pass through unchanged. A provider that
+speaks decimal naira would be converted at its adapter and nowhere else.
 
 **The database enforces the ledger, not the application.**
 - A deferred constraint trigger rejects any transaction whose debits and
@@ -102,7 +103,7 @@ All amounts are integers in kobo. Every route except `/health` and
 | GET    | `/payments/:id`            | Read a payment and its status.                  |
 | POST   | `/payments/:id/refunds`    | Refund a payment. Requires `Idempotency-Key`.   |
 | GET    | `/refunds/:id`             | Read a refund and its status.                   |
-| POST   | `/webhooks/:provider`      | Provider callbacks (`paystack`, `flutterwave`). |
+| POST   | `/webhooks/:provider`      | Provider callbacks (`paystack`).                |
 | GET    | `/accounts/:code/balance`  | Balance of one ledger account.                  |
 | GET    | `/ledger/trial-balance`    | Total debits and credits. They must match.      |
 | GET    | `/health`                  | Liveness, including the database.               |
@@ -118,9 +119,7 @@ Content-Type: application/json
 
 A refund body is `{ "amount": 50000 }` for a partial refund, or `{}` to refund
 everything still refundable. Responses: `201` processed or accepted, `422` the
-provider refused, `202` outcome unknown and amount held. Flutterwave takes
-partial refunds in whole naira only, so a partial amount with kobo is refused
-for payments made through it; a full refund works for any amount.
+provider refused, `202` outcome unknown and amount held.
 
 Idempotency responses: a repeat of a finished request returns the stored
 response with `Idempotent-Replay: true`; a repeat while the first is still
@@ -145,7 +144,7 @@ npm run db:dev          # terminal 1: local PostgreSQL on port 5433
 npm start               # terminal 2: migrates, then listens on PORT
 ```
 
-To check the adapters against the providers' real test modes (test keys only;
+To check the adapter against Paystack's real test mode (test keys only;
 it refuses a live key), run `npm run live-check`. It opens a checkout, then
 probes the lookups the test suite can only assume.
 
@@ -163,8 +162,8 @@ http://localhost:3322, and any static host can deploy the folder as it is.
 
 The suite runs against a real PostgreSQL, because the guarantees under test
 (unique keys, row locks, the balance trigger) live in the database. The
-provider adapters run unchanged against an in-memory stand-in for both HTTP
-APIs. Among the cases covered:
+Paystack adapter runs unchanged against an in-memory stand-in for its HTTP
+API. Among the cases covered:
 
 - twenty identical create requests at once produce one payment
 - ten copies of one webhook at the same moment post to the ledger once
@@ -182,12 +181,13 @@ APIs. Among the cases covered:
 
 ## What is not built yet
 
-- A full run against the providers' real test modes. Confirmed against
-  Paystack test mode so far: opening a checkout, verifying it unpaid and
+- A second provider. Payment logic talks to a `PaymentProvider` interface, so
+  adding one is an adapter, a ledger account and a name. Flutterwave is next.
+- A full run against Paystack's real test mode. Confirmed so far: opening a checkout, verifying it unpaid and
   paid (amount, currency, fee), creating a partial refund, looking it up, and
   the "not found" answers for an unknown transaction and refund. Not yet
-  confirmed: a refund reaching `processed`, any webhook (they need a public
-  URL), and anything on Flutterwave.
+  confirmed: a refund reaching `processed`, and any webhook (they need a
+  public URL).
 - A way to resolve an `unknown` refund by looking it up at the provider.
 - Recovery for an idempotency key left `in_progress` by a crashed process.
 - Payouts to the merchant, with their ledger entries.
@@ -204,7 +204,7 @@ src/idempotency.ts idempotency keys
 src/payments.ts    create payment, webhook handling, settlement
 src/refunds.ts     refund reservation, provider call, ledger reversal
 src/reconcile.ts   sweep for payments and refunds left open
-src/providers/     Paystack and Flutterwave adapters behind one interface
+src/providers/     the provider interface and the Paystack adapter
 src/app.ts         HTTP API
 test/              suite, fake provider gateway, PostgreSQL bootstrap
 site/              static landing page with an interactive ledger demo

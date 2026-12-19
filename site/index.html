@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Owo, a payments backend for Paystack and Flutterwave</title>
+    <title>Owo, a payments backend built on Paystack</title>
     <meta
       name="description"
-      content="Owo takes payments through Paystack and Flutterwave behind one API and records every kobo in a double-entry ledger. Retries, duplicate webhooks and lost responses cannot charge or refund twice."
+      content="Owo takes payments through Paystack and records every kobo in a double-entry ledger. Retries, duplicate webhooks and lost responses cannot charge or refund twice."
     />
     <meta name="theme-color" content="#06110e" />
-    <meta property="og:title" content="Owo, a payments backend for Paystack and Flutterwave" />
+    <meta property="og:title" content="Owo, a payments backend built on Paystack" />
     <meta
       property="og:description"
-      content="One API over two Nigerian payment providers, with a double-entry ledger the database enforces."
+      content="Payments through Paystack, with a double-entry ledger the database enforces."
     />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="og.png" />
@@ -51,12 +51,12 @@
         <div class="wrap hero__grid">
           <div class="hero__words">
             <h1 class="display">
-              Take payments on Paystack and Flutterwave. Account for
+              Take payments on Paystack. Account for
               <span class="total">every kobo.</span>
             </h1>
             <p class="lede">
-              Owo is a payments backend for Nigerian rails. One API sits in front of both
-              providers, and every naira that moves is written to a double-entry ledger that the
+              Owo is a payments backend for Nigerian rails. It sits between your product and
+              Paystack, and every naira that moves is written to a double-entry ledger that the
               database itself keeps balanced.
             </p>
             <div class="hero__actions">
@@ -251,7 +251,7 @@
 
           <div class="evidence">
             <div class="evidence__lead" data-reveal>
-              <span class="figure">80</span>
+              <span class="figure">75</span>
               <p>
                 tests, all passing. Removing the signature check, a row lock or the amount check
                 makes them fail, which was checked on purpose.
@@ -268,11 +268,11 @@
               </div>
               <div>
                 <dt>0 floats</dt>
-                <dd>Money is a whole number of kobo held as a bigint. Flutterwave’s decimal naira is converted at its adapter and nowhere else.</dd>
+                <dd>Money is a whole number of kobo held as a bigint, from the request to the ledger.</dd>
               </div>
               <div>
-                <dt>2 providers</dt>
-                <dd>Paystack and Flutterwave sit behind one interface, so the payment logic does not know which one it is talking to.</dd>
+                <dt>1 interface</dt>
+                <dd>Payment logic talks to a provider interface, not to Paystack directly, so a second provider is an adapter and not a rewrite.</dd>
               </div>
             </dl>
           </div>
@@ -361,7 +361,7 @@ Idempotency-Key: refund-8841-a
             <div>
               <h3>Built and tested</h3>
               <ul>
-                <li>Idempotent payment creation on both providers</li>
+                <li>Idempotent payment creation on Paystack</li>
                 <li>Webhook handling that re-verifies every charge</li>
                 <li>A double-entry ledger enforced by database triggers</li>
                 <li>Reconciliation for payments and refunds left open</li>
@@ -371,7 +371,8 @@ Idempotency-Key: refund-8841-a
             <div>
               <h3>Not built yet</h3>
               <ul>
-                <li>A full run against the providers’ test modes: a Paystack payment and refund are confirmed; webhooks and Flutterwave are not</li>
+                <li>A second provider; Flutterwave is next</li>
+                <li>Webhooks against Paystack’s real test mode; a payment and a refund are confirmed</li>
                 <li>Payouts to the merchant</li>
                 <li>Looking up a refund whose outcome is unknown</li>
                 <li>Recovery when a crash leaves a request half finished</li>

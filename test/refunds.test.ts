@@ -41,12 +41,8 @@ interface RefundBody {
 /** A payment of NGN 1,500.00 that the customer has paid, with a NGN 22.50 fee. */
 const paid = async (key: string, overrides: Record<string, unknown> = {}) => {
   const payment = (await createPaymentVia(h.app, key, overrides)).json() as CreatedPayment;
-  const provider = payment.provider;
-  h.gateway.resolve(payment.reference, {
-    status: provider === 'paystack' ? 'success' : 'successful',
-    feeMinor: 2_250n,
-  });
-  await h.app.inject(webhookFor(provider, h.gateway, payment.reference));
+  h.gateway.resolve(payment.reference, { status: 'success', feeMinor: 2_250n });
+  await h.app.inject(webhookFor('paystack', h.gateway, payment.reference));
   return payment;
 };
 
@@ -335,45 +331,4 @@ describe('refunds the provider finishes later', () => {
     expect((await trialBalance()).balanced).toBe(true);
   });
 
-  it('completes a Flutterwave refund from its notification', async () => {
-    const { body, atProvider } = await pendingRefund('flw-later', { provider: 'flutterwave' });
-    h.gateway.setRefundStatus(atProvider.id, 'completed');
-
-    expect((await h.app.inject(refundWebhookFor(atProvider))).json()).toEqual({
-      outcome: 'refund_updated',
-    });
-    expect((await getRefund(body.id)).status).toBe('succeeded');
-    expect(await balanceOf(h.app, 'clearing:flutterwave')).toBe(-2_250);
-  });
-});
-
-describe('Flutterwave refunds', () => {
-  it('sends no amount for a full refund, so odd kobo amounts still work', async () => {
-    const payment = await paid('flw-full', { provider: 'flutterwave', amount: 150_050 });
-    const response = await refund(payment.id, 'flw-full-1');
-
-    expect(response.json()).toMatchObject({ amount: 150_050, status: 'succeeded' });
-    const [sent] = h.gateway.refundsFor(payment.reference);
-    expect(sent?.sentAmount).toBeUndefined();
-    expect(sent?.amountMinor).toBe(150_050n);
-    expect(await balanceOf(h.app, 'merchant:payable')).toBe(0);
-  });
-
-  it('sends a partial refund in whole naira', async () => {
-    const payment = await paid('flw-part', { provider: 'flutterwave' });
-    const response = await refund(payment.id, 'flw-part-1', { amount: 50_000 });
-
-    expect(response.json()).toMatchObject({ amount: 50_000, status: 'succeeded' });
-    expect(h.gateway.refundsFor(payment.reference)[0]?.sentAmount).toBe(500);
-    expect(await balanceOf(h.app, 'merchant:payable')).toBe(100_000);
-  });
-
-  it('refuses a partial refund it cannot express in whole naira', async () => {
-    const payment = await paid('flw-kobo', { provider: 'flutterwave' });
-    const response = await refund(payment.id, 'flw-kobo-1', { amount: 50_050 });
-
-    expect(response.statusCode).toBe(422);
-    expect(response.json()).toEqual({ error: 'amount_not_supported_by_provider' });
-    expect(h.gateway.state.refundCalls).toBe(0);
-  });
 });

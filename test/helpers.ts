@@ -5,8 +5,6 @@ import { inject } from 'vitest';
 
 import { buildApp } from '../src/app.ts';
 import { createPool, type Db } from '../src/db.ts';
-import { minorToMajor } from '../src/money.ts';
-import { createFlutterwave } from '../src/providers/flutterwave.ts';
 import { createPaystack } from '../src/providers/paystack.ts';
 import type { Providers } from '../src/payments.ts';
 import type { FetchLike, ProviderName } from '../src/providers/types.ts';
@@ -14,11 +12,8 @@ import type { FetchLike, ProviderName } from '../src/providers/types.ts';
 // Format-valid fakes. None of these is a real credential.
 export const API_KEY = 'test-api-key';
 export const PAYSTACK_KEY = 'sk_test_0000000000000000000000000000000000000000';
-export const FLUTTERWAVE_KEY = 'flw-test-secret-not-a-real-key';
-export const FLUTTERWAVE_HASH = 'test-webhook-hash';
 
 const PAYSTACK_URL = 'https://paystack.test';
-const FLUTTERWAVE_URL = 'https://flutterwave.test/v3';
 
 interface Charge {
   id: number;
@@ -36,21 +31,12 @@ export interface FakeRefund {
   transactionId: number;
   amountMinor: bigint;
   status: string;
-  /** The raw `amount` field Flutterwave was sent, or undefined when it was left out. */
-  sentAmount?: unknown;
 }
 
-const flutterwaveRefundBody = (refund: FakeRefund) => ({
-  id: Number(refund.id),
-  tx_id: refund.transactionId,
-  amount_refunded: Number(minorToMajor(refund.amountMinor)),
-  status: refund.status,
-});
-
 /**
- * An in-memory stand-in for both providers' HTTP APIs. The real adapters run
- * against it unchanged, so request shapes, unit conversion and response
- * parsing are all exercised. It answers the way each provider's docs describe.
+ * An in-memory stand-in for Paystack's HTTP API. The real adapter runs against
+ * it unchanged, so request shapes and response parsing are exercised. Its
+ * answers follow what Paystack's test mode actually returns.
  */
 export function createFakeGateway() {
   const charges = new Map<string, Charge>();
@@ -80,8 +66,7 @@ export function createFakeGateway() {
       reference: charge.reference,
       transactionId: charge.id,
       amountMinor: state.refundAmountOverride ?? amountMinor,
-      status:
-        provider === 'paystack' ? (done ? 'processed' : 'pending') : done ? 'completed' : 'processing',
+      status: done ? 'processed' : 'pending',
     };
     refunds.set(refund.id, refund);
     return refund;
@@ -152,65 +137,6 @@ export function createFakeGateway() {
       });
     }
 
-    const flwRefund = /^\/v3\/transactions\/(\d+)\/refund$/.exec(pathname);
-    if (origin + '/v3' === FLUTTERWAVE_URL && flwRefund) {
-      state.refundCalls += 1;
-      if (state.rejectRefunds) {
-        return json(400, { status: 'error', message: 'Refund amount is invalid', data: null });
-      }
-      const charge = [...charges.values()].find((c) => String(c.id) === flwRefund[1]);
-      if (!charge) return json(400, { status: 'error', message: 'Transaction not found', data: null });
-      // No amount means the whole charge. An amount is whole naira.
-      const amountMinor =
-        body.amount === undefined ? charge.amountMinor : BigInt(body.amount as number) * 100n;
-      const refund = openRefund('flutterwave', charge, amountMinor);
-      refund.sentAmount = body.amount;
-      if (state.dropRefundResponse) throw new TypeError('fetch failed');
-      return json(200, { status: 'success', data: flutterwaveRefundBody(refund) });
-    }
-    if (origin + '/v3' === FLUTTERWAVE_URL && pathname.startsWith('/v3/refunds/')) {
-      const refund = refunds.get(pathname.split('/').pop() ?? '');
-      if (!refund) {
-        return json(400, { status: 'error', message: 'Error: Refund Id Not Found', data: null });
-      }
-      return json(200, { status: 'success', data: flutterwaveRefundBody(refund) });
-    }
-
-    if (origin + '/v3' === FLUTTERWAVE_URL) {
-      if (pathname === '/v3/payments') {
-        state.initializeCalls += 1;
-        const reference = String(body.tx_ref);
-        charges.set(reference, {
-          id: state.nextId++,
-          reference,
-          status: 'pending',
-          // Flutterwave takes major units; store what it would have understood.
-          amountMinor: BigInt(Math.round(Number(body.amount) * 100)),
-          currency: String(body.currency),
-          feeMinor: 0n,
-        });
-        return json(200, {
-          status: 'success',
-          data: { link: `https://checkout.flutterwave.test/${reference}` },
-        });
-      }
-      if (pathname === '/v3/transactions/verify_by_reference') {
-        state.verifyCalls += 1;
-        const charge = charges.get(searchParams.get('tx_ref') ?? '');
-        if (!charge) return json(404, { status: 'error', message: 'No transaction was found' });
-        return json(200, {
-          status: 'success',
-          data: {
-            id: charge.id,
-            tx_ref: charge.reference,
-            status: charge.status,
-            amount: Number(minorToMajor(charge.amountMinor)),
-            currency: charge.currency,
-            app_fee: Number(minorToMajor(charge.feeMinor)),
-          },
-        });
-      }
-    }
     return json(404, { message: `fake gateway has no route for ${url}` });
   };
 
@@ -275,13 +201,6 @@ export async function createHarness(): Promise<Harness> {
       baseUrl: PAYSTACK_URL,
       fetch: gateway.fetch,
     }),
-    flutterwave: createFlutterwave({
-      secretKey: FLUTTERWAVE_KEY,
-      webhookHash: FLUTTERWAVE_HASH,
-      redirectUrl: 'https://merchant.test/return',
-      baseUrl: FLUTTERWAVE_URL,
-      fetch: gateway.fetch,
-    }),
   };
   const app = buildApp({ db, apiKey: API_KEY, providers });
   await app.ready();
@@ -340,8 +259,7 @@ export async function createPaymentVia(
 /** A webhook delivery exactly as the provider would send it, correctly signed. */
 export function webhookFor(provider: ProviderName, gateway: FakeGateway, reference: string) {
   const charge = gateway.charge(reference);
-  if (provider === 'paystack') {
-    const payload = JSON.stringify({
+      const payload = JSON.stringify({
       event: 'charge.success',
       data: { id: charge.id, reference, status: 'success', amount: Number(charge.amountMinor) },
     });
@@ -354,17 +272,6 @@ export function webhookFor(provider: ProviderName, gateway: FakeGateway, referen
       },
       payload,
     };
-  }
-  const payload = JSON.stringify({
-    event: 'charge.completed',
-    data: { id: charge.id, tx_ref: reference, status: 'successful' },
-  });
-  return {
-    method: 'POST' as const,
-    url: '/webhooks/flutterwave',
-    headers: { 'content-type': 'application/json', 'verif-hash': FLUTTERWAVE_HASH },
-    payload,
-  };
 }
 
 export async function balanceOf(app: FastifyInstance, code: string): Promise<number> {
@@ -374,8 +281,7 @@ export async function balanceOf(app: FastifyInstance, code: string): Promise<num
 
 /** A refund notification as the provider would send it, correctly signed. */
 export function refundWebhookFor(refund: FakeRefund, claimedStatus = refund.status) {
-  if (refund.provider === 'paystack') {
-    const payload = JSON.stringify({
+      const payload = JSON.stringify({
       event: `refund.${claimedStatus}`,
       data: {
         id: Number(refund.id),
@@ -394,17 +300,3 @@ export function refundWebhookFor(refund: FakeRefund, claimedStatus = refund.stat
       payload,
     };
   }
-  // Flutterwave's refund notification, with the field names its docs show.
-  const payload = JSON.stringify({
-    id: Number(refund.id),
-    AmountRefunded: Number(minorToMajor(refund.amountMinor)),
-    status: claimedStatus,
-    TransactionId: refund.transactionId,
-  });
-  return {
-    method: 'POST' as const,
-    url: '/webhooks/flutterwave',
-    headers: { 'content-type': 'application/json', 'verif-hash': FLUTTERWAVE_HASH },
-    payload,
-  };
-}

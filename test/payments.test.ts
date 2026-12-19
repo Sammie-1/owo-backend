@@ -277,54 +277,33 @@ describe('webhooks', () => {
 
   it('acknowledges an event for a reference it never issued', async () => {
     const payment = await pay('known');
-    // A Paystack reference arriving on the Flutterwave endpoint is not ours to settle.
-    const response = await h.app.inject(webhookFor('flutterwave', h.gateway, payment.reference));
+    const delivery = webhookFor('paystack', h.gateway, payment.reference);
+    // Signed correctly, but for a reference that is not in the database.
+    await h.db.query(`UPDATE payments SET reference = 'owo_someone_else' WHERE id = $1`, [payment.id]);
+
+    const response = await h.app.inject(delivery);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ outcome: 'unknown_reference' });
     expect(h.gateway.state.verifyCalls).toBe(0);
     expect((await getPayment(payment.id)).status).toBe('pending');
   });
 
-  it('settles a Flutterwave payment, converting major units at the boundary', async () => {
-    const payment = await pay('flw', { provider: 'flutterwave', amount: 150_050 });
-    // Flutterwave was asked for "1500.50", not 150050.
-    expect(h.gateway.charge(payment.reference).amountMinor).toBe(150_050n);
-    h.gateway.resolve(payment.reference, { status: 'successful', feeMinor: 2_101n });
-
-    const response = await h.app.inject(webhookFor('flutterwave', h.gateway, payment.reference));
-    expect(response.json()).toEqual({ outcome: 'settled' });
-
-    expect(await getPayment(payment.id)).toMatchObject({ status: 'succeeded', fee: 2_101 });
-    expect(await balanceOf(h.app, 'clearing:flutterwave')).toBe(147_949);
-    expect(await balanceOf(h.app, 'fees:provider')).toBe(2_101);
-    expect(await balanceOf(h.app, 'merchant:payable')).toBe(150_050);
-    expect(await balanceOf(h.app, 'clearing:paystack')).toBe(0);
-  });
-
-  it('rejects a Flutterwave webhook without the shared secret hash', async () => {
-    const payment = await pay('flw-forged', { provider: 'flutterwave' });
-    h.gateway.resolve(payment.reference, { status: 'successful' });
-    const delivery = webhookFor('flutterwave', h.gateway, payment.reference);
-
-    const response = await h.app.inject({
-      ...delivery,
-      headers: { 'content-type': 'application/json', 'verif-hash': 'wrong' },
-    });
-    expect(response.statusCode).toBe(401);
-    expect((await getPayment(payment.id)).status).toBe('pending');
+  it('answers 404 for a provider it does not support', async () => {
+    const response = await h.app.inject({ method: 'POST', url: '/webhooks/flutterwave', payload: {} });
+    expect(response.statusCode).toBe(404);
   });
 
   it('keeps the books balanced across a mix of outcomes', async () => {
     const paid = await pay('mix-1');
     const declined = await pay('mix-2', { amount: 80_000 });
-    const viaFlutterwave = await pay('mix-3', { provider: 'flutterwave', amount: 25_075 });
+    const third = await pay('mix-3', { amount: 25_075 });
     h.gateway.resolve(paid.reference, { status: 'success', feeMinor: 2_250n });
     h.gateway.resolve(declined.reference, { status: 'failed' });
-    h.gateway.resolve(viaFlutterwave.reference, { status: 'successful', feeMinor: 351n });
+    h.gateway.resolve(third.reference, { status: 'success', feeMinor: 351n });
 
     await h.app.inject(webhookFor('paystack', h.gateway, paid.reference));
     await h.app.inject(webhookFor('paystack', h.gateway, declined.reference));
-    await h.app.inject(webhookFor('flutterwave', h.gateway, viaFlutterwave.reference));
+    await h.app.inject(webhookFor('paystack', h.gateway, third.reference));
 
     expect(await balanceOf(h.app, 'merchant:payable')).toBe(175_075);
     expect(await balanceOf(h.app, 'fees:provider')).toBe(2_601);

@@ -1,6 +1,6 @@
 /**
- * Runs the real provider adapters against Paystack's and Flutterwave's TEST
- * modes, to confirm what the fake gateway can only assume. No database and no
+ * Runs the real provider adapters against Paystack's TEST
+ * mode, to confirm what the fake gateway can only assume. No database and no
  * public URL are needed. It refuses to run with a live key.
  *
  *   npm run live-check                          # open a checkout, probe lookups
@@ -11,7 +11,6 @@
  */
 import { randomUUID } from 'node:crypto';
 
-import { createFlutterwave } from '../src/providers/flutterwave.ts';
 import { createPaystack } from '../src/providers/paystack.ts';
 import { ProviderError, type PaymentProvider } from '../src/providers/types.ts';
 
@@ -23,19 +22,6 @@ if (!paystackKey) skipped.push('paystack (PAYSTACK_SECRET_KEY is empty)');
 // Paystack test keys: sk_test_ (secret) or rk_test_ (restricted).
 else if (!/^[sr]k_test_/.test(paystackKey)) refuse('PAYSTACK_SECRET_KEY');
 else providers.push(createPaystack({ secretKey: paystackKey }));
-
-const flutterwaveKey = process.env.FLUTTERWAVE_SECRET_KEY ?? '';
-if (!flutterwaveKey) skipped.push('flutterwave (FLUTTERWAVE_SECRET_KEY is empty)');
-else if (!flutterwaveKey.startsWith('FLWSECK_TEST')) refuse('FLUTTERWAVE_SECRET_KEY');
-else {
-  providers.push(
-    createFlutterwave({
-      secretKey: flutterwaveKey,
-      webhookHash: process.env.FLUTTERWAVE_WEBHOOK_HASH ?? '',
-      redirectUrl: process.env.CHECKOUT_REDIRECT_URL || 'https://example.com/paid',
-    }),
-  );
-}
 
 function refuse(name: string): never {
   console.error(`${name} is not a test key. This script only runs in test mode.`);

@@ -2,7 +2,7 @@
   "name": "owo",
   "version": "0.1.0",
   "private": true,
-  "description": "A payments backend for Nigerian rails: idempotent payment creation, verified webhooks and a double-entry ledger over Paystack and Flutterwave.",
+  "description": "A payments backend for Nigerian rails: idempotent payment creation, verified webhooks and a double-entry ledger over Paystack.",
   "license": "MIT",
   "type": "module",
   "engines": {

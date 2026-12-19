@@ -2,7 +2,6 @@ import { withTransaction, type Db, type Queryable } from './db.ts';
 import { postTransaction } from './ledger.ts';
 import { minorToJson } from './money.ts';
 import type { Deps, PaymentRow } from './payments.ts';
-import { flutterwaveCanRefund } from './providers/flutterwave.ts';
 import {
   isDefiniteRejection,
   type PaymentProvider,
@@ -50,7 +49,6 @@ export type RefundErrorCode =
   | 'payment_not_found'
   | 'payment_not_refundable'
   | 'amount_exceeds_refundable'
-  | 'amount_not_supported_by_provider'
   | 'provider_not_configured';
 
 /** The request cannot be attempted. Nothing was reserved and no provider was called. */
@@ -97,10 +95,6 @@ export async function createRefund(
     if (amount <= 0n || amount > refundable) throw new RefundError('amount_exceeds_refundable');
 
     const full = alreadyReserved === 0n && amount === payment.amount_minor;
-    if (payment.provider === 'flutterwave' && !flutterwaveCanRefund(amount, full)) {
-      throw new RefundError('amount_not_supported_by_provider');
-    }
-
     const inserted = await tx.query<RefundRow>(
       'INSERT INTO refunds (payment_id, amount_minor) VALUES ($1, $2) RETURNING *',
       [paymentId, amount],

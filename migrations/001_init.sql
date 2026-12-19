@@ -16,7 +16,7 @@ CREATE TABLE payments (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   -- Our reference, sent to the provider and echoed back in webhooks.
   reference           text NOT NULL UNIQUE,
-  provider            text NOT NULL CHECK (provider IN ('paystack', 'flutterwave')),
+  provider            text NOT NULL CHECK (provider IN ('paystack')),
   amount_minor        bigint NOT NULL CHECK (amount_minor > 0),
   currency            char(3) NOT NULL,
   customer_email      text NOT NULL,
@@ -122,6 +122,5 @@ CREATE TABLE webhook_events (
 -- Chart of accounts for NGN.
 INSERT INTO accounts (code, name, type, currency) VALUES
   ('clearing:paystack',    'Funds held at Paystack awaiting settlement',    'asset',     'NGN'),
-  ('clearing:flutterwave', 'Funds held at Flutterwave awaiting settlement', 'asset',     'NGN'),
   ('merchant:payable',     'Owed to the merchant',                          'liability', 'NGN'),
   ('fees:provider',        'Provider processing fees',                      'expense',   'NGN');

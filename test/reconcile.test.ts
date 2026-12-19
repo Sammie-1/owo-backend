@@ -123,8 +123,8 @@ describe('reconciliation', () => {
   });
 
   it('expires a payment the provider has never heard of, once it is old enough', async () => {
-    const young = await pay('never-opened-young', { provider: 'flutterwave' });
-    const old = await pay('never-opened-old', { provider: 'flutterwave' });
+    const young = await pay('never-opened-young');
+    const old = await pay('never-opened-old');
     h.gateway.forget(young.reference);
     h.gateway.forget(old.reference);
     await age(young.id, 600);
@@ -139,15 +139,15 @@ describe('reconciliation', () => {
   });
 
   it('still records money that arrives after a payment expired', async () => {
-    const payment = await pay('late-payer', { provider: 'flutterwave' });
+    const payment = await pay('late-payer');
     h.gateway.forget(payment.reference);
     await age(payment.id, 25 * 60 * 60);
     await sweep();
     expect((await getPayment(payment.id)).failureReason).toBe('expired_unpaid');
 
     // The customer finally pays through the old checkout link.
-    h.gateway.restore(payment.reference, { status: 'successful', feeMinor: 2_100n });
-    const response = await h.app.inject(webhookFor('flutterwave', h.gateway, payment.reference));
+    h.gateway.restore(payment.reference, { status: 'success', feeMinor: 2_100n });
+    const response = await h.app.inject(webhookFor('paystack', h.gateway, payment.reference));
     expect(response.json()).toEqual({ outcome: 'settled' });
 
     expect(await getPayment(payment.id)).toMatchObject({

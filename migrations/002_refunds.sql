@@ -1,6 +1,6 @@
 -- Refunds. A payment can be refunded in parts, up to what was paid.
 
--- The provider's own id for the charge. Flutterwave refunds are addressed by it.
+-- The provider's own id for the charge, kept for support and reconciliation.
 ALTER TABLE payments ADD COLUMN provider_transaction_id text;
 
 CREATE TABLE refunds (
