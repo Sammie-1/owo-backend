@@ -183,9 +183,11 @@ APIs. Among the cases covered:
 ## What is not built yet
 
 - A full run against the providers' real test modes. Confirmed against
-  Paystack test mode so far: opening a checkout, verifying it, and the "not
-  found" answers for an unknown transaction and refund. Not yet confirmed: a
-  paid charge, a refund, any webhook, and anything on Flutterwave.
+  Paystack test mode so far: opening a checkout, verifying it unpaid and
+  paid (amount, currency, fee), creating a partial refund, looking it up, and
+  the "not found" answers for an unknown transaction and refund. Not yet
+  confirmed: a refund reaching `processed`, any webhook (they need a public
+  URL), and anything on Flutterwave.
 - A way to resolve an `unknown` refund by looking it up at the provider.
 - Recovery for an idempotency key left `in_progress` by a crashed process.
 - Payouts to the merchant, with their ledger entries.
